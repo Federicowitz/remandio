@@ -509,6 +509,27 @@ function renderForm() {
   submit.type = "submit";
   submit.className = "primary-button full";
   submit.textContent = editingItem ? "Salva modifiche" : "Aggiungi alla lista";
+  if (editingItem) {
+    actions.classList.add("item-edit-actions");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "trash-button";
+    remove.title = "Elimina elemento";
+    remove.setAttribute("aria-label", remove.title);
+    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></svg>';
+    remove.addEventListener("click", async () => {
+      if (!confirm(`Eliminare “${editingItem.title}” dall’archivio?`)) return;
+      await state.catalog.deleteItem(editingItem.id);
+      resetItemDraft();
+      state.formCategoryId = editingItem.categoryId;
+      await closeEditor();
+    });
+    clear.className = "ghost-button";
+    clear.title = "Pulisci";
+    clear.setAttribute("aria-label", clear.title);
+    clear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h13M8 21l-5-5a2 2 0 0 1 0-3L13 3a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21M7 9l8 8"/></svg>';
+    actions.append(remove);
+  }
   actions.append(clear, submit);
   refs.itemForm.append(actions);
 }
@@ -884,23 +905,6 @@ function itemCard(item, category) {
     refs.entryPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "ghost-button compact danger";
-  remove.textContent = "Elimina";
-  remove.addEventListener("click", async () => {
-    if (remove.dataset.confirm === "true") {
-      await state.catalog.deleteItem(item.id);
-      return;
-    }
-    remove.dataset.confirm = "true";
-    remove.textContent = "Conferma";
-    setTimeout(() => {
-      remove.dataset.confirm = "false";
-      remove.textContent = "Elimina";
-    }, 2500);
-  });
-
   const share = document.createElement("button");
   share.type = "button";
   share.className = "ghost-button compact";
@@ -915,7 +919,7 @@ function itemCard(item, category) {
     prepared = packCard([category.name, item.title, item.status, fields]).catch(() => null);
   });
   share.onclick = async () => shareLink(share, item.title, await prepared);
-  actions.append(search, share, edit, remove);
+  actions.append(edit, share, search);
   return article;
 }
 

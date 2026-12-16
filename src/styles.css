@@ -1331,6 +1331,16 @@ output {
   margin-top: 2px;
 }
 
+.form-actions.item-edit-actions {
+  grid-template-columns: 44px 44px minmax(0, 1fr);
+}
+
+.item-edit-actions .ghost-button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
 .danger-save-row {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
@@ -1435,6 +1445,7 @@ output {
   color: var(--danger);
 }
 
+.item-edit-actions .ghost-button svg,
 .trash-button svg {
   width: 19px;
   height: 19px;
