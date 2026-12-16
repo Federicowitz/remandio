@@ -1,6 +1,6 @@
-import { attachPreview } from "./lib/card-preview.js?v=1";
-import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=27";
-import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=20";
+import { attachPreview } from "./lib/card-preview.js?v=2";
+import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=28";
+import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=21";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
 import { packCard, unpackCard } from "./lib/card-link.js?v=1";
 
@@ -442,6 +442,17 @@ function renderCategoryHeader() {
   renderSortToolbar(activeCategorySort(category.id));
 
   const duplicates = category.id === "duplicates-review" ? countItems(category.id) : 0;
+  const inbox = state.vault.items.filter(item => item.categoryId === category.id && item.sharedFrom);
+  if (inbox.length) {
+    const count = reason => inbox.filter(item => item.sharedFrom.reason === reason).length;
+    refs.duplicateNotice.hidden = false;
+    refs.duplicateNotice.textContent = [
+      count("duplicate") && `Possibili duplicati: ${count("duplicate")}`,
+      count("missing") && `Categoria inesistente: ${count("missing")}`,
+      count("saved") && `Lasciati in Condivisi: ${count("saved")}`
+    ].filter(Boolean).join(" · ");
+    return;
+  }
   refs.duplicateNotice.hidden = duplicates === 0;
   refs.duplicateNotice.textContent = duplicates
     ? `${duplicates} elementi importati sembrano duplicati. Aprili e decidi se mantenerli, eliminarli o copiarli nella categoria corretta.`
@@ -856,6 +867,8 @@ function cardSearchButton(title, categoryName) {
 }
 
 function itemCard(item, category) {
+  const source = item.sharedFrom?.category || category.name;
+  const reasons = { duplicate: "Possibile duplicato", missing: "Categoria inesistente", saved: "Lasciato in Condivisi" };
   const article = document.createElement("article");
   const score = averageRating(category, item);
   const scoreLabel = score === null ? "-" : formatScore(score);
@@ -872,9 +885,11 @@ function itemCard(item, category) {
       <span>
         <span class="status-badge" aria-label="${item.status === "done" ? "Completato" : "Da completare"}">${item.status === "done" ? "✓" : ""}</span>
         <strong>${escapeHtml(item.title)}</strong>
+
       </span>
       <span class="score-pill" style="${scoreBadgeStyle(score)}" aria-label="${score === null ? "Nessun voto" : `Voto ${scoreLabel} su 10`}">${scoreLabel}</span>
     </button>
+    ${item.sharedFrom ? `<small class="shared-reason">${reasons[item.sharedFrom.reason]} · ${escapeHtml(source)}</small>` : ""}
     <div id="${detailsId}" class="card-details" hidden>
       <div class="card-info">
         <dl class="meta-list">
@@ -887,7 +902,7 @@ function itemCard(item, category) {
 
   const summary = article.querySelector(".card-summary");
   const details = article.querySelector(".card-details");
-  const preview = attachPreview(details, item.title, category.name);
+  const preview = attachPreview(details, item.title, source);
   summary.addEventListener("click", () => {
     if (Number(article.dataset.swipedUntil || 0) > Date.now()) return;
     const open = details.hidden;
@@ -898,7 +913,7 @@ function itemCard(item, category) {
   attachSwipeStatus(article, item);
 
   const actions = article.querySelector(".card-actions");
-  const search = cardSearchButton(item.title, category.name);
+  const search = cardSearchButton(item.title, source);
   const edit = document.createElement("button");
   edit.type = "button";
   edit.className = "ghost-button compact";
@@ -921,7 +936,7 @@ function itemCard(item, category) {
     const fields = metaFields.map(field => [field.label, String(displayValue(field, item.values[field.id]))])
       .filter(([, value]) => value !== "");
     // Prepare on expansion so the share tap retains native user activation.
-    prepared = packCard([category.name, item.title, item.status, fields]).catch(() => null);
+    prepared = packCard([source, item.title, item.status, fields]).catch(() => null);
   });
   share.onclick = async () => shareLink(share, item.title, await prepared);
   actions.append(edit, share, search);
@@ -1681,7 +1696,7 @@ function showSharedCard(card) {
     <div class="share-content" tabindex="0">
       <small></small>
       <h2 id="sharedTitle"></h2>
-      <dl class="meta-list"></dl>
+      <div class="card-info"><dl class="meta-list"></dl></div>
     </div>
     <footer>
       <div role="status"></div>
@@ -1691,8 +1706,9 @@ function showSharedCard(card) {
       </div>
       <div class="card-actions share-choice" hidden>
         <button class="ghost-button compact">Annulla</button>
-        <button class="primary-button compact" data-status="planned">Da vedere</button>
-        <button class="primary-button compact" data-status="done">Visti</button>
+        <button class="primary-button compact" data-status="planned">Non visto</button>
+        <button class="primary-button compact" data-status="done">Visto</button>
+        <button class="ghost-button compact" data-status="shared">Lascia in Condivisi</button>
       </div>
     </footer>`;
   const labels = { done: "Completato", planned: "Da completare", "in-progress": "In corso" };
@@ -1709,7 +1725,7 @@ function showSharedCard(card) {
   function chooseStatus(open) {
     actions.hidden = open;
     choice.hidden = !open;
-    message.textContent = open ? "Aggiungi a…" : "";
+    message.textContent = open ? "L’hai già visto?" : "";
     (open ? choice.querySelector("[data-status]") : add).focus();
   }
   add.onclick = () => chooseStatus(true);
@@ -1719,13 +1735,12 @@ function showSharedCard(card) {
       const buttons = choice.querySelectorAll("button");
       buttons.forEach(control => control.disabled = true);
       try {
-        const destination = await state.catalog.addSharedCard(card, button.dataset.status);
-        actions.hidden = false;
-        choice.hidden = true;
-        add.disabled = true;
-        add.textContent = "Aggiunto";
-        message.textContent = destination + " · " + button.textContent;
-        close.focus();
+        const id = await state.catalog.addSharedCard(card, button.dataset.status);
+        dialog.close();
+        closeMobileMenu();
+        refs.searchInput.value = "";
+        state.pendingScrollItemId = id;
+        renderCurrentView();
       } catch {
         buttons.forEach(control => control.disabled = false);
         message.textContent = "Salvataggio non riuscito. Riprova.";
@@ -1733,7 +1748,9 @@ function showSharedCard(card) {
     };
   });
   const payload = history.state?.remandioCard;
+  const preview = attachPreview(dialog, title, category);
   dialog.onclose = () => {
+    preview(false);
     if (payload && history.state?.remandioCard === payload) {
       history.replaceState(null, "", location.pathname + location.search);
     }
@@ -1741,6 +1758,7 @@ function showSharedCard(card) {
   };
   document.body.append(dialog);
   dialog.showModal();
+  preview(true);
 }
 
 async function shareLink(button, title, payload) {

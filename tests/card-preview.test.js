@@ -22,3 +22,19 @@ test("no preview for unrelated titles or untrusted image hosts", async t => {
   ] } }));
   assert.equal(await findPreview("Arrival", "Film"), undefined);
 });
+
+test("Italian TV search follows the English title when the Italian image fails", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    calls.push(new URL(url));
+    const italian = calls.length === 1;
+    return Response.json({ query: { pages: [{
+      title: italian ? "Il Trono di Spade (serie televisiva)" : "Game of Thrones",
+      langlinks: [{ title: "Game of Thrones" }],
+      thumbnail: { source: "https://thumb.wikimedia.org/" + (italian ? "it" : "en") }
+    }] } });
+  });
+  const result = await findPreview("il trono di spade", "Serie TV", undefined, "https://thumb.wikimedia.org/it");
+  assert.equal(result.language, "en");
+  assert.equal(calls[1].searchParams.get("gsrsearch"), "Game of Thrones TV series");
+});

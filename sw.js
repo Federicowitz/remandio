@@ -1,10 +1,10 @@
-const CACHE_NAME = "remandio-shell-v35";
+const CACHE_NAME = "remandio-shell-v36";
 const APP_SHELL = [
   "./", "./index.html", "./manifest.webmanifest",
   "./assets/icon-192.svg", "./assets/icon-512.svg", "./assets/apple-touch-icon.png",
-  "./src/styles.css?v=43", "./src/app.js?v=35", "./src/lib/card-link.js?v=1", "./src/lib/card-preview.js?v=1",
-  "./src/lib/catalog.js?v=27", "./src/lib/schema.js?v=20",
-  "./src/lib/storage.js?v=20", "./src/lib/import-text.js?v=1"
+  "./src/styles.css?v=44", "./src/app.js?v=36", "./src/lib/card-link.js?v=1", "./src/lib/card-preview.js?v=2",
+  "./src/lib/catalog.js?v=28", "./src/lib/schema.js?v=21",
+  "./src/lib/storage.js?v=21", "./src/lib/import-text.js?v=1"
 ];
 
 self.addEventListener("install", (event) => {

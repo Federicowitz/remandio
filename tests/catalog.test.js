@@ -214,3 +214,34 @@ test("shared cards create Condivisi only on successful save and reuse it", async
   assert.equal(shared.length, 1);
   assert.deepEqual(items.filter(i => i.categoryId === shared[0].id).map(i => i.status), ["planned", "done"]);
 });
+
+test("shared duplicates go to Condivisi without changing the existing item", async () => {
+  const { catalog, read } = await fixture();
+  await catalog.upsertItem("films", { title: "Dune", status: "done", values: { notes: "Mia" } });
+  const id = await catalog.addSharedCard(["Film", "DUNE", "done", [["Note", "Ricevuta"]]], "planned");
+  const { preferences, categories, items } = read();
+  const inbox = categories.find(c => c.name === "Condivisi");
+  assert.equal(preferences.activeCategoryId, inbox.id);
+  assert.equal(preferences.activeView, "category");
+  const added = items.find(i => i.id === id);
+  assert.equal(added.categoryId, inbox.id);
+  assert.equal(added.status, "planned");
+  assert.deepEqual(added.sharedFrom, { category: "Film", reason: "duplicate" });
+  assert.equal(items.find(i => i.title === "Dune").values.notes, "Mia");
+});
+
+test("inbox tracks missing categories and explicit saves separately, then clears on move", async () => {
+  const { catalog, read } = await fixture();
+  await catalog.addSharedCard(["Opera", "A", "planned", []], "done");
+  const id = await catalog.addSharedCard(["Film", "B", "done", []], "shared");
+  const [saved, missing] = read().items;
+  assert.equal(saved.categoryId, missing.categoryId);
+  assert.equal(saved.sharedFrom.reason, "saved");
+  assert.equal(saved.status, "planned");
+  assert.equal(missing.sharedFrom.reason, "missing");
+  assert.equal(missing.status, "done");
+  await catalog.upsertItem("films", saved, id);
+  assert.equal(read().items[0].sharedFrom, undefined);
+  await catalog.addSharedCard(["Serie TV", "B", "planned", []], "done");
+  assert.equal(read().preferences.activeCategoryId, "series");
+});

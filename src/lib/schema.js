@@ -126,6 +126,9 @@ export function normalizeVault(input) {
       return {
         id: item.id || crypto.randomUUID(),
         categoryId: item.categoryId,
+        ...(typeof item.sharedFrom?.category === "string" &&
+          ["missing", "duplicate", "saved"].includes(item.sharedFrom.reason)
+          ? { sharedFrom: { category: item.sharedFrom.category, reason: item.sharedFrom.reason } } : {}),
         title: String(item.title),
         status: STATUSES[item.status] ? item.status : "planned",
         createdAt,

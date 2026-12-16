@@ -2210,12 +2210,41 @@ html[data-style="poster"] {
 #sharedCard .card-actions button:first-child { margin-right: auto; }
 #sharedCard .share-choice button { padding-inline: 8px; }
 
-.card-info:has(.card-preview) {
+#sharedCard .share-choice:not([hidden]) {
   display: grid;
-  grid-template-columns: clamp(80px, 24%, 130px) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#sharedCard .share-choice button:first-child { margin: 0; grid-area: 2 / 1; }
+
+.shared-reason {
+  display: block;
+  padding: 8px 14px;
+  color: var(--card-text);
+  background: var(--card-bg);
+  overflow-wrap: anywhere;
+}
+
+.card-info {
+  display: grid;
+  grid-template-columns: minmax(0, 0fr) minmax(0, 1fr);
   align-items: start;
-  gap: 14px;
+  transition: grid-template-columns .32s ease, column-gap .32s ease;
+  column-gap: 0;
+}
+
+.card-info .meta-list { grid-column: 2; min-width: 0; }
+.card-info.has-preview { grid-template-columns: minmax(0, .32fr) minmax(0, 1fr); column-gap: 14px; }
+.card-preview {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity .24s ease .08s, transform .32s ease;
   margin-bottom: 14px;
+}
+.has-preview .card-preview { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card-info, .card-preview { transition: none; }
 }
 
 .card-preview img {
