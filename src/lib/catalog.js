@@ -3,6 +3,7 @@ import {
   createDuplicateCategory,
   createField,
   createItem,
+  createUuid,
   makeUniqueId,
   normalizeCategoryKind,
   normalizeField,
@@ -12,8 +13,8 @@ import {
   textKey,
   titleSimilarity,
   validateItem
-} from "./schema.js?v=22";
-import { exportVault, loadVault, saveVault } from "./storage.js?v=22";
+} from "./schema.js?v=23";
+import { exportVault, loadVault, saveVault } from "./storage.js?v=23";
 
 const CATEGORY_NAME_MAX_LENGTH = 32;
 
@@ -454,7 +455,7 @@ function mergeVaults(currentVault, incomingVault, importedPreferences) {
       }
 
       items.unshift({
-        id: crypto.randomUUID(),
+        id: createUuid(),
         categoryId: duplicateCategory.id,
         title: incomingItem.title,
         status: "planned",
@@ -475,7 +476,7 @@ function mergeVaults(currentVault, incomingVault, importedPreferences) {
     items.unshift({
       ...incomingItem,
       values,
-      id: crypto.randomUUID(),
+      id: createUuid(),
       categoryId
     });
     report.itemsAdded += 1;
@@ -612,7 +613,7 @@ function importMovieEntries(currentVault, categoryId, entries) {
       }
 
       items.unshift({
-        id: crypto.randomUUID(),
+        id: createUuid(),
         categoryId: duplicateCategory.id,
         title: entry.title,
         status: "planned",
@@ -631,7 +632,7 @@ function importMovieEntries(currentVault, categoryId, entries) {
     }
 
     items.unshift({
-      id: crypto.randomUUID(),
+      id: createUuid(),
       categoryId: targetCategory.id,
       title: entry.title,
       status: "done",

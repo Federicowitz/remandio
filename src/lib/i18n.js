@@ -5,6 +5,7 @@ export let language = "it";
 
 // Italian source text, followed by English, French, German, Spanish and Portuguese.
 const rows = `
+Wikipedia · {0} richieste negli ultimi 60 s|Wikipedia · {0} requests in the last 60 s|Wikipédia · {0} requêtes en 60 s|Wikipedia · {0} Anfragen in 60 s|Wikipedia · {0} solicitudes en 60 s|Wikipédia · {0} consultas em 60 s
 Caricamento…|Loading…|Chargement…|Wird geladen…|Cargando…|Carregando…
 Scegli la lingua|Choose your language|Choisissez votre langue|Sprache wählen|Elige tu idioma|Escolha o idioma
 Continua|Continue|Continuer|Weiter|Continuar|Continuar
@@ -124,6 +125,7 @@ Possibile duplicato|Possible duplicate|Doublon possible|Mögliches Duplikat|Posi
 Categoria inesistente|Missing category|Catégorie introuvable|Kategorie fehlt|Categoría inexistente|Categoria inexistente
 Lasciati in Condivisi|Kept in Shared|Gardés dans Partagés|In Geteilt belassen|En Compartidos|Em Compartilhados
 Lasciato in Condivisi|Kept in Shared|Gardé dans Partagés|In Geteilt belassen|En Compartidos|Em Compartilhados
+Nessuna immagine|No image|Aucune image|Kein Bild|Sin imagen|Sem imagem
 Scegli locandina|Choose poster|Choisir l’affiche|Poster wählen|Elegir póster|Escolher pôster
 Cerco altre immagini…|Finding more images…|Recherche d’images…|Bilder werden gesucht…|Buscando imágenes…|Buscando imagens…
 Usa selezione automatica|Use automatic selection|Sélection automatique|Automatisch auswählen|Selección automática|Seleção automática
@@ -221,7 +223,7 @@ export async function initializeLanguage(onChange) {
   const empty = bindShell(document.querySelector("#emptyStateTemplate").content);
   const apply = code => {
     language = code;
-    select.value = code;
+    select.querySelector("strong").textContent = languages[code] + "  ›";
     document.documentElement.lang = code;
     shell();
     empty();
@@ -230,7 +232,7 @@ export async function initializeLanguage(onChange) {
   let saved;
   try { saved = localStorage.getItem(preference); } catch { /* Ask on first use. */ }
   for (const [code, name] of Object.entries(languages)) {
-    select.add(new Option(name, code));
+
     const label = document.createElement("label");
     label.lang = code;
     const radio = document.createElement("input");
@@ -255,6 +257,19 @@ export async function initializeLanguage(onChange) {
     saved = dialog.querySelector(":checked").value;
   }
   apply(saved);
-  select.onchange = () => { apply(select.value); onChange(); };
+  select.onclick = () => {
+    const active = dialog.querySelector('input[value="' + language + '"]');
+    active.checked = true;
+    active.onchange();
+    dialog.returnValue = "";
+    dialog.oncancel = null;
+    dialog.onclose = () => {
+      if (dialog.returnValue !== "apply") return;
+      apply(dialog.querySelector(":checked").value);
+      onChange();
+    };
+    dialog.showModal();
+    active.focus();
+  };
   document.querySelector("#app").hidden = false;
 }

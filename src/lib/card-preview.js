@@ -1,16 +1,46 @@
-import { textKey, titleSimilarity } from "./schema.js?v=22";
+import { textKey, titleSimilarity } from "./schema.js?v=23";
 
-import { language as interfaceLanguage, t } from "./i18n.js?v=1";
+import { language as interfaceLanguage, t } from "./i18n.js?v=4";
 
 const seriesTerms = { it: "serie televisiva", en: "TV series", fr: "série télévisée", de: "Fernsehserie", es: "serie de televisión", pt: "série de televisão" };
 const filmTerms = { it: "Film", en: "Film", fr: "film", de: "Film", es: "película", pt: "filme" };
 
 export function previewLanguages(kind, selected = interfaceLanguage) {
-  return [...new Set(kind === "film" ? ["en", selected] : [selected, "en"])];
+  const priority = kind === "film" ? ["en", selected] : [selected, "en"];
+  return [...new Set(priority)];
 }
 
 const trusted = url => /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(url);
 const baseTitle = title => title.replace(/\s+\([^()]*\)$/, "");
+const noPoster = { hidden: true };
+
+// Keep loose matches for the picker. Resolve the work before checking whether
+// it has an image, so a missing thumbnail cannot promote another film.
+function exactPages(pages, search, kind, hints) {
+  const { query, translated, entity } = search;
+  const key = textKey(query);
+  const matches = pages.filter(page => {
+    if (textKey(baseTitle(page.title)) !== key && textKey(page.title) !== key) return false;
+    if (page.pageprops?.disambiguation !== undefined) return false;
+    if (entity) return page.pageprops?.wikibase_item === entity;
+    const info = (page.title.slice(baseTitle(page.title).length) + " " + (page.description || "")).toLowerCase();
+    if (/disambig|film series|serie di film|franchise|soundtrack|colonna sonora|video game|videogioco|novel|romanzo/.test(info)) return false;
+    if (kind === "film" && !/\bfilms?\b|película|filme\b|spielfilm/.test(info)) return false;
+    if (kind === "series" && !/serie|série|series/.test(info) && !translated) return false;
+    return true;
+  });
+  if (matches.length < 2) {
+    const suffix = matches[0]?.title.match(/\((\d{4}) film\)$/);
+    if (suffix && hints.year && Number(suffix[1]) !== Number(hints.year)) return [];
+    return matches;
+  }
+  const identified = matches.filter(page => {
+    const info = page.title + " " + (page.description || "");
+    return (hints.year && info.includes(String(hints.year))) ||
+      (textKey(hints.director) && textKey(info).includes(textKey(hints.director)));
+  });
+  return identified.length === 1 ? identified : null;
+}
 
 function scorePage(page, title, kind, hints) {
   const name = baseTitle(page.title);
@@ -38,49 +68,102 @@ function scorePage(page, title, kind, hints) {
   return score + (relevant ? 12 : 0) - 3 * rank;
 }
 
-export async function searchPreviews(title, category, signal, hints = {}, all = false) {
+const searches = new Map();
+const requests = [];
+let pauseUntil = 0;
+
+export function recentRequests() {
+  while (requests.length && requests[0] <= Date.now() - 60000) requests.shift();
+  return requests.length;
+}
+
+async function wikiSearch(url) {
+  const cached = searches.get(url);
+  if (cached && cached.until > Date.now()) return cached.promise;
+  if (Date.now() < pauseUntil) return [];
+  recentRequests();
+  requests.push(Date.now());
+  const promise = fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" })
+    .then(async response => {
+      if (response.status === 429) {
+        const retry = response.headers.get("Retry-After");
+        const until = Number(retry) > 0 ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+        pauseUntil = until > Date.now() ? until : Date.now() + 60000;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      return (await response.json()).query?.pages ?? [];
+    }).catch(() => {
+      searches.delete(url);
+      return [];
+    });
+  searches.set(url, { promise, until: Date.now() + 600000 });
+  if (searches.size > 100) searches.delete(searches.keys().next().value);
+  return promise;
+}
+
+async function* previewResults(title, category, signal, hints, all) {
   const kind = textKey(category) === "film" ? "film" :
     ["serietv", "serietelevisiva", "tvseries"].includes(textKey(category)) ? "series" : "other";
-  if (kind === "series") title = baseTitle(title);
+  if (kind === "series") title = title.replace(/\s*\((serie televisiva|serie tv|tv series)\)$/i, "");
   if (!textKey(title)) return [];
   const languages = previewLanguages(kind);
-  const results = [];
+  const seen = new Set();
+  let entity;
   const queries = languages.map(language => ({ language, query: title }));
-  // Both spellings refer to real films. Keep both in the selection.
-  if (kind === "film" && textKey(title) === "maninblack") queries.splice(1, 0, { language: "en", query: "Men in Black" });
   for (const search of queries) {
+    search.visited = true;
+    search.entity = entity;
     const { language, query } = search;
     if (signal?.aborted) break;
     const qualifier = kind === "series" ? seriesTerms[language] : kind === "film" ? filmTerms[language] : category;
     const params = new URLSearchParams({
       action: "query", generator: "search", gsrsearch: query + " " + qualifier,
-      gsrlimit: "10", prop: "pageimages|langlinks|description", lllang: "en", piprop: "thumbnail", pilicense: "any",
+      gsrlimit: "10", prop: "pageimages|langlinks|description|pageprops", ppprop: "disambiguation|wikibase_item", lllang: language === "en" ? interfaceLanguage : "en", piprop: "thumbnail", pilicense: "any",
       pithumbsize: "500", format: "json", formatversion: "2", origin: "*"
     });
-    let pages;
-    try {
-      const response = await fetch("https://" + language + ".wikipedia.org/w/api.php?" + params, {
-        signal, credentials: "omit", referrerPolicy: "no-referrer"
-      });
-      if (!response.ok) continue;
-      pages = (await response.json()).query?.pages ?? [];
-    } catch { continue; }
-    for (const page of pages) {
-      const score = scorePage(page, query, kind, hints);
-      if (score < 0) continue;
-      if (kind === "series" && language !== "en" && textKey(baseTitle(page.title)) === textKey(query)
-          && page.langlinks?.[0]?.title) queries[1].query = baseTitle(page.langlinks[0].title);
-      const url = page.thumbnail?.source;
-      if (!trusted(url) || results.some(r => r.url.split("?")[0] === url.split("?")[0])) continue;
-      results.push({ url, title: page.title, language, score });
+    const url = "https://" + language + ".wikipedia.org/w/api.php?" + params;
+    const pages = await wikiSearch(url);
+    if (signal?.aborted || Date.now() < pauseUntil) return;
+    const exact = exactPages(pages, search, kind, hints);
+    if (!all && !exact) return;
+    const match = exact?.[0];
+    if (match) {
+      entity ??= match.pageprops?.wikibase_item;
+      for (const link of match.langlinks ?? []) {
+        const locale = link.lang ?? "en";
+        if (!link.title || !languages.includes(locale)) continue;
+        const translated = baseTitle(link.title);
+        const next = queries.find(q => q.language === locale && !q.visited);
+        if (next) {
+          next.query = translated;
+          next.translated = true;
+        }
+      }
     }
-    if (!all && results.some(r => r.score >= 97) && !hints.year && !hints.director) break;
+    for (const page of all ? pages : exact) {
+      const score = scorePage(page, query, kind, hints);
+      if (score < 0 && page !== match) continue;
+      const url = page.thumbnail?.source;
+      if (!trusted(url) || seen.has(url.split("?")[0])) continue;
+      seen.add(url.split("?")[0]);
+      yield { url, title: page.title, language, score };
+    }
+  }
+}
+
+export async function searchPreviews(title, category, signal, hints = {}, all = false) {
+  const results = [];
+  for await (const option of previewResults(title, category, signal, hints, all)) {
+    results.push(option);
+    if (!all) break;
   }
   return results.sort((a, b) => b.score - a.score);
 }
 
 export async function findPreview(title, category, signal, skipUrl) {
-  return (await searchPreviews(title, category, signal, {}, Boolean(skipUrl))).find(r => r.url !== skipUrl);
+  for await (const option of previewResults(title, category, signal, {}, false)) {
+    if (option.url !== skipUrl) return option;
+  }
 }
 
 function preferenceKey(title, category, hints) {
@@ -90,6 +173,7 @@ function preferenceKey(title, category, hints) {
 function preference(key) {
   try {
     const choice = JSON.parse(localStorage.getItem(key));
+    if (choice?.hidden === true) return noPoster;
     if (trusted(choice?.url)) return choice;
   } catch { /* Private browsing can block storage. */ }
 }
@@ -97,16 +181,17 @@ function preference(key) {
 async function loadPreview(title, category, signal, hints, selected) {
   const id = preferenceKey(title, category, hints);
   const preferred = selected === undefined ? preference(id) : selected;
+  if (preferred?.hidden) return noPoster;
   const cache = await globalThis.caches?.open("remandio-previews-v1").catch(() => null);
   const key = new URL("./preview", location.href);
-  key.search = new URLSearchParams({ id, choice: preferred?.url || "auto-" + interfaceLanguage });
+  key.search = new URLSearchParams({ id, choice: preferred?.url || "exact-" + interfaceLanguage });
   const cached = await cache?.match(key).catch(() => null);
   if (cached && (!navigator.onLine || Date.now() - Number(cached.headers.get("saved")) < 7 * 86400000)) {
     return { ...JSON.parse(decodeURIComponent(cached.headers.get("preview"))), blob: await cached.blob() };
   }
   if (!navigator.onLine || signal.aborted) return;
-  const candidates = preferred ? [preferred] : await searchPreviews(title, category, signal, hints);
-  for (const result of candidates.slice(0, 4)) {
+  const candidates = preferred ? [preferred] : previewResults(title, category, signal, hints, false);
+  for await (const result of candidates) {
     const response = await fetch(result.url, { credentials: "omit", referrerPolicy: "no-referrer", signal }).catch(() => null);
     if (signal.aborted) return;
     if (!response?.ok || !response.headers.get("content-type")?.startsWith("image/")) continue;
@@ -119,13 +204,6 @@ async function loadPreview(title, category, signal, hints, selected) {
       }).catch(() => {});
     }
     return { ...result, blob };
-  }
-  if (!selected && !signal.aborted && candidates.length) {
-    const more = await searchPreviews(title, category, signal, hints, true);
-    for (const option of more.filter(r => !candidates.some(c => c.url === r.url)).slice(0, 3)) {
-      const fallback = await loadPreview(title, category, signal, hints, option);
-      if (fallback) return fallback;
-    }
   }
 }
 
@@ -157,9 +235,12 @@ async function choosePoster(title, category, hints, current, show) {
   dialog.setAttribute("aria-label", t("Scegli locandina"));
   dialog.innerHTML = `
     <header><h2>${t("Scegli locandina")}</h2><button class="ghost-button compact">${t("Chiudi")}</button></header>
+    <div class="poster-controls">
+      <button class="ghost-button compact" data-none>${t("Nessuna immagine")}</button>
+      <button class="ghost-button compact" data-auto>${t("Usa selezione automatica")}</button>
+    </div>
     <div role="status">${t("Cerco altre immagini…")}</div>
-    <div class="poster-options"></div>
-    <button class="ghost-button compact" data-auto>${t("Usa selezione automatica")}</button>`;
+    <div class="poster-options"></div>`;
   const grid = dialog.querySelector(".poster-options");
   const status = dialog.querySelector('[role="status"]');
   const controller = new AbortController();
@@ -171,12 +252,12 @@ async function choosePoster(title, category, hints, current, show) {
 
   async function select(option) {
     grid.inert = true;
-    dialog.querySelector("[data-auto]").disabled = true;
+    dialog.querySelector(".poster-controls").inert = true;
     status.textContent = t("Caricamento…");
     try {
       const result = await loadPreview(title, category, controller.signal, hints, option);
       if (!dialog.open) return;
-      if (!result) throw new Error();
+      if (option && !result) throw new Error();
       await show(result);
       if (option) localStorage.setItem(id, JSON.stringify(option));
       else localStorage.removeItem(id);
@@ -184,25 +265,26 @@ async function choosePoster(title, category, hints, current, show) {
     } catch {
       status.textContent = t("Impossibile salvare la scelta. Riprova.");
       grid.inert = false;
-      dialog.querySelector("[data-auto]").disabled = false;
+      dialog.querySelector(".poster-controls").inert = false;
     }
   }
 
   const auto = dialog.querySelector("[data-auto]");
+  const none = dialog.querySelector("[data-none]");
+  none.setAttribute("aria-pressed", String(Boolean(preference(id)?.hidden)));
+  none.onclick = () => select(noPoster);
   auto.hidden = !preference(id);
   auto.onclick = () => select(null);
-  const options = await searchPreviews(title, category, controller.signal, hints, true);
-  if (!dialog.open) return;
-  status.textContent = t("Nessun’altra immagine disponibile.");
-  for (const option of options) {
+  for await (const option of previewResults(title, category, controller.signal, hints, true)) {
+    if (!dialog.open) return;
     const button = document.createElement("button");
-    button.setAttribute("aria-pressed", String(current.url === option.url));
+    button.setAttribute("aria-pressed", String(current?.url === option.url));
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.referrerPolicy = "no-referrer";
     image.alt = "";
     image.onload = () => {
-      if (option.url !== current.url && !grid.inert) status.textContent = t("La scelta rimane su questo dispositivo.");
+      if (option.url !== current?.url && !grid.inert) status.textContent = t("La scelta rimane su questo dispositivo.");
     };
     image.onerror = () => button.remove();
     image.src = option.url;
@@ -210,6 +292,7 @@ async function choosePoster(title, category, hints, current, show) {
     button.onclick = () => select(option);
     grid.append(button);
   }
+  if (!grid.inert && !grid.querySelector('[aria-pressed="false"]')) status.textContent = t("Nessun’altra immagine disponibile.");
 }
 
 function bindPosterActions(button, enlarge, choose) {
@@ -248,34 +331,49 @@ function bindPosterActions(button, enlarge, choose) {
 export function attachPreview(details, title, category, hints = {}) {
   let request;
   let current;
+  let retryAfter = 0;
   const info = details.querySelector(".card-info");
   const button = document.createElement("button");
   button.type = "button";
   button.className = "card-preview";
-  button.title = t("Ingrandisci · Tieni premuto per cambiare locandina");
-  button.setAttribute("aria-label", button.title);
   async function show(result, signal) {
-    const image = new Image();
-    image.alt = result.title;
-    image.draggable = false;
-    image.src = URL.createObjectURL(result.blob);
-    try { await image.decode(); } finally { URL.revokeObjectURL(image.src); }
+    let image;
+    if (result?.blob) {
+      image = new Image();
+      image.alt = result.title;
+      image.draggable = false;
+      image.src = URL.createObjectURL(result.blob);
+      try { await image.decode(); } finally { URL.revokeObjectURL(image.src); }
+    }
     if (signal?.aborted || !details.isConnected) return;
     current = result;
-    button.replaceChildren(image);
+    retryAfter = result || !navigator.onLine ? 0 : Date.now() + 60000;
+    button.classList.toggle("is-empty", !image);
+    button.title = image ? t("Ingrandisci · Tieni premuto per cambiare locandina") : t("Scegli locandina");
+    button.setAttribute("aria-label", button.title);
+    if (image) button.replaceChildren(image);
+    else button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="3"/>
+      <circle cx="9" cy="10" r="1.5"/>
+      <path d="m4 18 5-4 3 2 4-5 5 5"/>
+    </svg>`;
     if (!button.isConnected) {
       info.prepend(button);
       requestAnimationFrame(() => requestAnimationFrame(() => info.classList.add("has-preview")));
     }
   }
-  bindPosterActions(button, () => zoom(current), () => choosePoster(title, category, hints, current, show));
+  const choose = () => {
+    request?.abort();
+    choosePoster(title, category, hints, current, show);
+  };
+  bindPosterActions(button, () => current?.blob ? zoom(current) : choose(), choose);
   return open => {
     request?.abort();
-    if (!open || current) return;
+    if (!open || current || Date.now() < retryAfter) return;
     request = new AbortController();
     const { signal } = request;
     loadPreview(title, category, signal, hints)
-      .then(result => result && show(result, signal))
-      .catch(() => { /* Keep the card usable offline. */ });
+      .then(result => show(result, signal))
+      .catch(() => show(undefined, signal));
   };
 }

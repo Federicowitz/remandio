@@ -1,7 +1,7 @@
-import { initializeLanguage, language, t } from "./lib/i18n.js?v=1";
-import { attachPreview } from "./lib/card-preview.js?v=4";
-import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=29";
-import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=22";
+import { initializeLanguage, language, t } from "./lib/i18n.js?v=4";
+import { attachPreview, recentRequests } from "./lib/card-preview.js?v=8";
+import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=30";
+import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=23";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
 import { packCard, unpackCard } from "./lib/card-link.js?v=1";
 
@@ -113,6 +113,11 @@ async function boot() {
 
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
   wireEvents();
+  const updateCount = () => {
+    if (!refs.settingsPanel.hidden) document.querySelector("#wikiCount").textContent = t("Wikipedia · {0} richieste negli ultimi 60 s", recentRequests());
+  };
+  refs.settingsToggle.addEventListener("click", updateCount);
+  setInterval(updateCount, 1000);
   exposeAgentApi();
   registerServiceWorker();
   render();
@@ -985,31 +990,103 @@ function scoreBadgeStyle(score) {
 }
 
 function attachSwipeStatus(article, item) {
-  let startX = 0;
-  let startY = 0;
-  let tracking = false;
+  const summary = article.querySelector(".card-summary");
+  const indicator = document.createElement("span");
+  indicator.className = "swipe-indicator";
+  indicator.setAttribute("aria-hidden", "true");
+  summary.append(indicator);
+  let gesture;
+  let confirming = false;
 
-  article.addEventListener("pointerdown", (event) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    tracking = true;
-    startX = event.clientX;
-    startY = event.clientY;
+  function reset() {
+    gesture = null;
+    article.classList.remove("lifted", "dragging-card", "ready", "leftward");
+    article.style.removeProperty("--drag");
+    article.style.removeProperty("--progress");
+  }
+
+  summary.addEventListener("pointerdown", event => {
+    if (confirming || !event.isPrimary || event.button !== 0) return;
+    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, direction: 0 };
+    article.classList.add("lifted");
+    summary.setPointerCapture(event.pointerId);
   });
 
-  article.addEventListener("pointerup", async (event) => {
-    if (!tracking) return;
-    tracking = false;
-    const deltaX = event.clientX - startX;
-    const deltaY = event.clientY - startY;
-    if (Math.abs(deltaX) < 70 || Math.abs(deltaX) < Math.abs(deltaY) * 1.4) return;
-
-    article.dataset.swipedUntil = String(Date.now() + 450);
-    await state.catalog.setItemDone(item.id, deltaX > 0);
+  summary.addEventListener("pointermove", event => {
+    if (gesture?.id !== event.pointerId) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.direction) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.3) return reset();
+      gesture.direction = Math.sign(dx);
+      const right = gesture.direction > 0;
+      const available = right ? window.innerWidth - gesture.x : gesture.x;
+      const width = summary.clientWidth;
+      gesture.threshold = Math.min(280, width * .63, Math.max(width * .48, available - 24));
+      indicator.textContent = right ? t("Visto") + " →" : "← " + t("Non visto");
+      article.classList.toggle("leftward", !right);
+      article.classList.add("dragging-card");
+    }
+    const distance = Math.max(0, dx * gesture.direction);
+    const fraction = Math.min(1, distance / gesture.threshold);
+    const progress = Math.log1p(3 * fraction) / Math.log(4);
+    article.style.setProperty("--progress", progress);
+    article.style.setProperty("--drag", gesture.direction * progress * 16 + "px");
+    article.classList.toggle("ready", fraction === 1);
   });
 
-  article.addEventListener("pointercancel", () => {
-    tracking = false;
+  summary.addEventListener("pointerup", async event => {
+    if (gesture?.id !== event.pointerId) return;
+    const dx = event.clientX - gesture.x;
+    const done = gesture.direction > 0;
+    const commit = gesture.direction && dx * gesture.direction >= gesture.threshold;
+    const dragged = Boolean(gesture.direction);
+    const offset = article.style.getPropertyValue("--drag");
+    if (dragged) article.dataset.swipedUntil = String(Date.now() + 350);
+    reset();
+    if (!dragged) return;
+    const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!commit) {
+      if (motion) article.animate([
+        { translate: offset + " -4px" },
+        { translate: (done ? "-3px" : "3px") + " 0px", offset: .65 },
+        { translate: "0px 0px" }
+      ], { duration: 280, easing: "ease-out" });
+      return;
+    }
+
+    confirming = true;
+    article.dataset.swipedUntil = String(Date.now() + 900);
+    article.classList.add("swipe-confirmed");
+    article.classList.toggle("marked-done", done);
+    indicator.innerHTML = `<svg viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="24" r="20"/>
+      <path pathLength="1" d="${done ? "M13 24l8 8 15-17" : "M15 24h18"}"/>
+    </svg>`;
+    indicator.append(t(done ? "Visto" : "Non visto"));
+    try {
+      // Play before saving, since sorting can move the card after a status change.
+      if (motion) {
+        article.animate([
+          { scale: "1.012" },
+          { scale: "1.038", offset: .32 },
+          { scale: ".987", offset: .72 },
+          { scale: "1" }
+        ], { duration: 390, easing: "ease-in-out" });
+      }
+      await new Promise(resolve => setTimeout(resolve, 850));
+      if (done !== (item.status === "done")) await state.catalog.setItemDone(item.id, done);
+    } finally {
+      article.classList.remove("swipe-confirmed", "marked-done");
+      confirming = false;
+    }
   });
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    summary.addEventListener(type, event => {
+      if (gesture?.id === event.pointerId) reset();
+    });
+  }
 }
 
 function detailRow(field, value) {

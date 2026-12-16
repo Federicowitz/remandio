@@ -1,3 +1,13 @@
+export function createUuid() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // crypto.getRandomValues is also available on local HTTP origins.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
 export const FORMAT_ID = "remandio.vault.snapshot";
 export const FORMAT_VERSION = 1;
 
@@ -65,7 +75,7 @@ export function createEmptyVault() {
       ["Toy Story", "John Lasseter", 1995, 8.5, ["animation", "family"]],
       ["Inception", "Christopher Nolan", 2010, 9, ["sci-fi", "thriller"]]
     ].map(([title, director, year, rating, tags]) => ({
-      id: crypto.randomUUID(), categoryId: "films", title, status: "done",
+      id: createUuid(), categoryId: "films", title, status: "done",
       createdAt: now, updatedAt: now,
       values: { director, year, watchedOn: "", rating, tags, notes: "Una card di esempio. Modifica o elimina liberamente." }
     }))
@@ -117,7 +127,7 @@ export function normalizeVault(input) {
       const updatedAt = itemTimestamp(item.updatedAt);
       const createdAt = item.createdAt === null ? null : itemTimestamp(item.createdAt) ?? updatedAt;
       return {
-        id: item.id || crypto.randomUUID(),
+        id: item.id || createUuid(),
         categoryId: item.categoryId,
         ...(typeof item.sharedFrom?.category === "string" &&
           ["missing", "duplicate", "saved"].includes(item.sharedFrom.reason)
@@ -221,7 +231,7 @@ export function createDuplicateCategory() {
 export function createItem(categoryId, formValues) {
   const now = new Date().toISOString();
   return {
-    id: crypto.randomUUID(),
+    id: createUuid(),
     categoryId,
     title: String(formValues.title || "").trim(),
     status: formValues.status || "planned",
@@ -355,7 +365,7 @@ function ratingField(id, label, min, max, step) {
 }
 
 function uniqueIdFromName(name) {
-  return `${safeId(name)}-${crypto.randomUUID().slice(0, 6)}`;
+  return `${safeId(name)}-${createUuid().slice(0, 6)}`;
 }
 
 function safeId(value) {

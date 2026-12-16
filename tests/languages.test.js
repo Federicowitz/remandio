@@ -23,10 +23,12 @@ test("each language has a complete translation for every interface string", asyn
   assert.equal(translate("fr", "Continua"), "Continuer");
 });
 
-test("poster searches use English and the selected interface language only", () => {
+test("poster searches prioritize English and the interface language, using only those editions", () => {
   for (const code of Object.keys(languages)) {
     for (const kind of ["film", "series", "other"]) {
       const actual = previewLanguages(kind, code);
+      assert.equal(actual[0], kind === "film" ? "en" : code);
+      if (code !== "en") assert.equal(actual[1], kind === "film" ? code : "en");
       assert.deepEqual(actual.sort(), [...new Set(["en", code])].sort());
     }
   }
