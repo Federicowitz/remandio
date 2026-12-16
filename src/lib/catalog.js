@@ -12,8 +12,8 @@ import {
   textKey,
   titleSimilarity,
   validateItem
-} from "./schema.js?v=20";
-import { exportVault, loadVault, saveVault } from "./storage.js?v=20";
+} from "./schema.js?v=22";
+import { exportVault, loadVault, saveVault } from "./storage.js?v=22";
 
 const CATEGORY_NAME_MAX_LENGTH = 32;
 
@@ -267,10 +267,15 @@ export async function createCatalog(storage = { loadVault, saveVault, exportVaul
       });
     },
     async addSharedCard([name, title, , rows], status) {
-      if (!["planned", "done"].includes(status)) throw new Error("Scegli lo stato.");
+      if (!["planned", "done", "shared"].includes(status)) throw new Error("Scegli lo stato.");
       const categories = structuredClone(vault.categories);
       const byName = value => categories.find(c => textKey(c.name) === textKey(value));
-      let category = byName(name) ?? byName("Condivisi");
+      const target = byName(name);
+      const duplicate = target && vault.items.some(item =>
+        item.categoryId === target.id && titleSimilarity(item.title, title) >= 0.98);
+      const reason = !target ? "missing" : duplicate ? "duplicate" : "saved";
+      const inInbox = status === "shared" || !target || duplicate;
+      let category = inInbox ? byName("Condivisi") : target;
       if (!category) {
         category = createCategory({ name: "Condivisi" });
         categories.push(category);
@@ -285,10 +290,12 @@ export async function createCatalog(storage = { loadVault, saveVault, exportVaul
         values[field.id] = serializeValue(field, raw);
       }
       // The sender's rating must not override the recipient's choice.
-      const item = createItem(category.id, { title, status, values });
+      const item = createItem(category.id, { title, status: status === "shared" ? "planned" : status, values });
+      if (inInbox) item.sharedFrom = { category: name, reason };
       validateItem(item);
-      await persist({ ...vault, categories, items: [item, ...vault.items] });
-      return category.name;
+      const preferences = { ...vault.preferences, activeView: "category", activeCategoryId: category.id };
+      await persist({ ...vault, preferences, categories, items: [item, ...vault.items] });
+      return item.id;
     },
     async upsertItem(categoryId, formValues, existingId = null) {
       const category = vault.categories.find((candidate) => candidate.id === categoryId);
@@ -376,6 +383,7 @@ function updateItem(existing, categoryId, formValues) {
 
   return {
     ...existing,
+    sharedFrom: existing.categoryId === categoryId ? existing.sharedFrom : undefined,
     categoryId,
     title: String(formValues.title || "").trim(),
     status: formValues.status || "planned",

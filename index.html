@@ -21,11 +21,19 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon-192.svg" />
     <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
-    <link rel="stylesheet" href="./src/styles.css?v=42" />
+    <link rel="stylesheet" href="./src/styles.css?v=46" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Archivo:wght@400;500;700;800&amp;display=swap" />
   </head>
   <body>
-    <div id="app" class="app-shell">
+    <dialog id="languageDialog" class="modal-dialog" aria-labelledby="languageHeading">
+      <form method="dialog">
+        <p class="eyebrow">Remandio</p>
+        <h2 id="languageHeading">Scegli la lingua</h2>
+        <div id="languageOptions"></div>
+        <button class="primary-button full" type="submit">Continua</button>
+      </form>
+    </dialog>
+    <div id="app" class="app-shell" hidden>
       <aside class="sidebar" aria-label="Navigazione">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">R</div>
@@ -77,6 +85,7 @@
                 </div>
 
                 <div class="settings-group" aria-label="Preferenze libreria">
+                  <label class="language-setting"><span>Lingua</span><select id="languageSelect"></select></label>
                   <button type="button" id="themeToggle" class="settings-action">Tema</button>
                   <button type="button" id="exportButton" class="settings-action">Esporta libreria</button>
                   <label class="settings-action file-trigger" for="importFile">Importa e unisci JSON</label>
@@ -335,6 +344,6 @@
       </form>
     </dialog>
 
-    <script type="module" src="./src/app.js?v=34"></script>
+    <script type="module" src="./src/app.js?v=38"></script>
   </body>
 </html>

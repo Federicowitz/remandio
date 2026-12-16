@@ -58,24 +58,17 @@ export function createEmptyVault() {
     },
     categories: structuredClone(starterCategories),
     items: [
-      {
-        id: crypto.randomUUID(),
-        categoryId: "films",
-        title: "Esempio: Her",
-        status: "done",
-        createdAt: now,
-        updatedAt: now,
-        values: {
-          director: "Spike Jonze",
-          year: 2013,
-          watchedOn: "",
-          rating: 9,
-          visuals: 4.5,
-          tags: ["sci-fi", "drama"],
-          notes: "Una card di esempio. Modifica o elimina liberamente."
-        }
-      }
-    ]
+      ["Her", "Spike Jonze", 2013, 9, ["sci-fi", "drama"]],
+      ["Titanic", "James Cameron", 1997, 8.5, ["romance", "drama"]],
+      ["Jurassic Park", "Steven Spielberg", 1993, 9, ["adventure", "sci-fi"]],
+      ["Forrest Gump", "Robert Zemeckis", 1994, 9, ["drama", "comedy"]],
+      ["Toy Story", "John Lasseter", 1995, 8.5, ["animation", "family"]],
+      ["Inception", "Christopher Nolan", 2010, 9, ["sci-fi", "thriller"]]
+    ].map(([title, director, year, rating, tags]) => ({
+      id: crypto.randomUUID(), categoryId: "films", title, status: "done",
+      createdAt: now, updatedAt: now,
+      values: { director, year, watchedOn: "", rating, tags, notes: "Una card di esempio. Modifica o elimina liberamente." }
+    }))
   };
 }
 
@@ -126,6 +119,9 @@ export function normalizeVault(input) {
       return {
         id: item.id || crypto.randomUUID(),
         categoryId: item.categoryId,
+        ...(typeof item.sharedFrom?.category === "string" &&
+          ["missing", "duplicate", "saved"].includes(item.sharedFrom.reason)
+          ? { sharedFrom: { category: item.sharedFrom.category, reason: item.sharedFrom.reason } } : {}),
         title: String(item.title),
         status: STATUSES[item.status] ? item.status : "planned",
         createdAt,

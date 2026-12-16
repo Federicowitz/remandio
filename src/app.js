@@ -1,5 +1,7 @@
-import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=27";
-import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=20";
+import { initializeLanguage, language, t } from "./lib/i18n.js?v=1";
+import { attachPreview } from "./lib/card-preview.js?v=4";
+import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=29";
+import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=22";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
 import { packCard, unpackCard } from "./lib/card-link.js?v=1";
 
@@ -72,13 +74,36 @@ const state = {
   itemDraftValues: {}
 };
 
-const titleCollator = new Intl.Collator("it-IT", { sensitivity: "base", numeric: true });
+let titleCollator;
+const exampleNote = "Una card di esempio. Modifica o elimina liberamente.";
+function updateLocale() {
+  titleCollator = new Intl.Collator(language, { sensitivity: "base", numeric: true });
+}
+
+function categoryLabel(name) {
+  return ["Film", "Serie TV", "Condivisi", "Duplicati da rivedere"].includes(name) ? t(name) : name;
+}
+
+function fieldLabel(field) {
+  const defaults = ["Valutazione", "Regia", "Anno", "Visto il", "Tag", "Note", "Stagioni viste",
+    "Piattaforma", "Categoria originale", "Possibile duplicato", "Somiglianza", "Valori importati"];
+  return !field.custom && defaults.includes(field.label) ? t(field.label) : field.label;
+}
+
+function groupLabel(kind) {
+  return ["custom", "media"].includes(kind) ? t(kind) : kind;
+}
 
 boot();
 
 async function boot() {
   mountSettingsPanelOverlay();
   mountMovieListImportDialog();
+  await initializeLanguage(() => {
+    updateLocale();
+    render();
+  });
+  updateLocale();
   state.catalog = await createCatalog();
   state.vault = state.catalog.getSnapshot();
   state.catalog.subscribe((vault) => {
@@ -145,7 +170,7 @@ function movieListImportDialogMarkup() {
       </label>
       <p id="movieListPreview" class="import-preview" aria-live="polite"></p>
       <div class="form-actions">
-        <button type="button" id="movieListImportCancel" class="ghost-button full">Annulla</button>
+        <button type="button" id="movieListImportCancel" class="ghost-button full">${t("Annulla")}</button>
         <button type="submit" class="primary-button full">Importa</button>
       </div>
     </form>
@@ -239,7 +264,7 @@ function wireEvents() {
       form.reset();
       render();
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
@@ -247,15 +272,16 @@ function wireEvents() {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
     try {
+      if (data.name === categoryLabel(activeCategory().name)) data.name = activeCategory().name;
       await state.catalog.updateCategory(activeCategory().id, data);
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
   refs.deleteCategoryButton.addEventListener("click", async () => {
     const category = activeCategory();
-    const confirmed = confirmIrreversibleDelete(`Eliminare la categoria "${category.name}" e tutte le sue card?`);
+    const confirmed = confirmIrreversibleDelete(t('Eliminare la categoria "{0}" e tutte le sue card?', categoryLabel(category.name)));
     if (!confirmed) return;
     try {
       state.editingId = null;
@@ -264,7 +290,7 @@ function wireEvents() {
       await state.catalog.deleteCategory(category.id);
       await setView("library");
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
@@ -295,7 +321,7 @@ function wireEvents() {
       await setView(report.duplicatesFlagged ? "category" : "library");
       alert(importReportText(report));
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     } finally {
       input.value = "";
     }
@@ -327,7 +353,7 @@ function wireEvents() {
       form.elements.max.value = 10;
       form.elements.step.value = 0.5;
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
@@ -348,7 +374,7 @@ function wireEvents() {
       await state.catalog.setActiveCategory(category.id);
       await setView("category");
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 }
@@ -374,7 +400,7 @@ function renderShell() {
     link.classList.toggle("active", link.dataset.view === view);
   }
 
-  refs.themeToggle.textContent = `Tema: ${themeLabel(state.vault.preferences.theme)}`;
+  refs.themeToggle.textContent = `${t("Tema")}: ${t(themeLabel(state.vault.preferences.theme))}`;
   renderCategories();
 }
 
@@ -383,7 +409,7 @@ function renderEditorMode() {
   const itemMode = state.editorMode === "item";
   refs.entryPanel.hidden = !itemMode;
   refs.schemaPanel.hidden = itemMode;
-  refs.backToLibraryButton.textContent = "Chiudi";
+  refs.backToLibraryButton.textContent = t("Chiudi");
 }
 
 function renderCurrentView() {
@@ -409,7 +435,7 @@ function renderCategories() {
     button.style.setProperty("--category-color", category.color);
     button.innerHTML = `
       <span class="category-icon">${categoryIcon(category)}</span>
-      <span>${escapeHtml(category.name)}</span>
+      <span>${escapeHtml(categoryLabel(category.name))}</span>
       <strong>${countItems(category.id)}</strong>
     `;
     button.addEventListener("click", async () => {
@@ -435,15 +461,26 @@ function renderLibrary() {
 
 function renderCategoryHeader() {
   const category = activeCategory();
-  refs.activeCategoryTitle.textContent = category.name;
+  refs.activeCategoryTitle.textContent = categoryLabel(category.name);
   refs.activeCategoryKind.textContent = categoryKindLabel(category.kind);
-  refs.itemsSummary.textContent = `${countItems(category.id)} ${countItems(category.id) === 1 ? "elemento" : "elementi"}`;
+  refs.itemsSummary.textContent = `${countItems(category.id)} ${countItems(category.id) === 1 ? t("elemento") : t("elementi")}`;
   renderSortToolbar(activeCategorySort(category.id));
 
   const duplicates = category.id === "duplicates-review" ? countItems(category.id) : 0;
+  const inbox = state.vault.items.filter(item => item.categoryId === category.id && item.sharedFrom);
+  if (inbox.length) {
+    const count = reason => inbox.filter(item => item.sharedFrom.reason === reason).length;
+    refs.duplicateNotice.hidden = false;
+    refs.duplicateNotice.textContent = [
+      count("duplicate") && `${t("Possibili duplicati")}: ${count("duplicate")}`,
+      count("missing") && `${t("Categoria inesistente")}: ${count("missing")}`,
+      count("saved") && `${t("Lasciati in Condivisi")}: ${count("saved")}`
+    ].filter(Boolean).join(" · ");
+    return;
+  }
   refs.duplicateNotice.hidden = duplicates === 0;
   refs.duplicateNotice.textContent = duplicates
-    ? `${duplicates} elementi importati sembrano duplicati. Aprili e decidi se mantenerli, eliminarli o copiarli nella categoria corretta.`
+    ? `${t("Possibili duplicati")}: ${duplicates}`
     : "";
 }
 
@@ -475,20 +512,20 @@ function renderForm() {
     ...(state.itemDraftValues[category.id] ? { categoryId: category.id, values: state.itemDraftValues[category.id] } : {})
   } : editingItem;
   state.formCategoryId = category.id;
-  refs.entryTitle.textContent = editingItem ? "Modifica elemento" : "Aggiungi elemento";
-  refs.itemHeaderSubmitButton.textContent = editingItem ? "Salva" : "Aggiungi";
+  refs.entryTitle.textContent = editingItem ? t("Modifica elemento") : t("Aggiungi elemento");
+  refs.itemHeaderSubmitButton.textContent = editingItem ? t("Salva") : t("Aggiungi");
   refs.itemForm.style.removeProperty("padding-bottom");
   refs.itemForm.replaceChildren();
 
   refs.itemForm.append(
-    fieldShell("Titolo", inputElement("text", "title", formItem?.title ?? "", { placeholder: "Titolo", required: true })),
-    fieldShell("Categoria", categorySelect(category.id)),
-    fieldShell("Completato", doneCheckbox(formItem?.status === "done"))
+    fieldShell(t("Titolo"), inputElement("text", "title", formItem?.title ?? "", { placeholder: t("Titolo"), required: true })),
+    fieldShell(t("Categoria"), categorySelect(category.id)),
+    fieldShell(t("Completato"), doneCheckbox(formItem?.status === "done"))
   );
 
   for (const field of category.fields) {
     const value = fieldValueForForm(field, category, formItem);
-    refs.itemForm.append(fieldShell(field.label, controlForField(field, value)));
+    refs.itemForm.append(fieldShell(fieldLabel(field), controlForField(field, value)));
   }
 
   const actions = document.createElement("div");
@@ -497,7 +534,7 @@ function renderForm() {
   const clear = document.createElement("button");
   clear.type = "button";
   clear.className = "ghost-button full";
-  clear.textContent = "Pulisci";
+  clear.textContent = t("Pulisci");
   clear.addEventListener("click", () => {
     resetItemDraft();
     state.editingId = null;
@@ -508,24 +545,24 @@ function renderForm() {
   const submit = document.createElement("button");
   submit.type = "submit";
   submit.className = "primary-button full";
-  submit.textContent = editingItem ? "Salva modifiche" : "Aggiungi alla lista";
+  submit.textContent = editingItem ? t("Salva modifiche") : t("Aggiungi alla lista");
   if (editingItem) {
     actions.classList.add("item-edit-actions");
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "trash-button";
-    remove.title = "Elimina elemento";
+    remove.title = t("Elimina elemento");
     remove.setAttribute("aria-label", remove.title);
     remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></svg>';
     remove.addEventListener("click", async () => {
-      if (!confirm(`Eliminare “${editingItem.title}” dall’archivio?`)) return;
+      if (!confirm(t("Eliminare “{0}” dall’archivio?", editingItem.title))) return;
       await state.catalog.deleteItem(editingItem.id);
       resetItemDraft();
       state.formCategoryId = editingItem.categoryId;
       await closeEditor();
     });
     clear.className = "ghost-button";
-    clear.title = "Pulisci";
+    clear.title = t("Pulisci");
     clear.setAttribute("aria-label", clear.title);
     clear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h13M8 21l-5-5a2 2 0 0 1 0-3L13 3a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21M7 9l8 8"/></svg>';
     actions.append(remove);
@@ -539,7 +576,7 @@ function renderSchema() {
   const category = previewMode ? draftCategory() : activeCategory();
   const editingField = category.fields.find((field) => field.id === state.editingFieldId);
   const detailMode = Boolean(editingField);
-  refs.editCategoryName.value = category.name;
+  refs.editCategoryName.value = categoryLabel(category.name);
   refs.editCategoryTag.value = categoryIcon(category);
   refs.editCategoryKind.value = editableCategoryKind(category.kind);
   renderCategoryKindPickers();
@@ -564,7 +601,7 @@ function renderSchema() {
     row.dataset.index = String(index);
     row.innerHTML = `
       <div>
-        <strong>${escapeHtml(field.label)}</strong>
+        <strong>${escapeHtml(fieldLabel(field))}</strong>
         <span>${fieldTypeLabel(field)}${field.type === "rating" ? ` ${formatScore(field.min)}-${formatScore(field.max)}` : ""}</span>
       </div>
       <span class="drag-handle" aria-hidden="true">=</span>
@@ -595,21 +632,21 @@ function renderFieldDetail(category, field) {
     <div class="panel-heading field-detail-heading">
       <div>
         <p class="eyebrow">${fieldTypeLabel(field)}</p>
-        <h3>${escapeHtml(field.label)}</h3>
+        <h3>${escapeHtml(fieldLabel(field))}</h3>
       </div>
-      <button type="button" class="ghost-button compact" data-action="back">Campi</button>
+      <button type="button" class="ghost-button compact" data-action="back">${t("Campi")}</button>
     </div>
     <label>
-      Nome campo
-      <input name="label" type="text" value="${escapeHtml(field.label)}" required />
+      ${t("Nome campo")}
+      <input name="label" type="text" value="${escapeHtml(fieldLabel(field))}" required />
     </label>
     <label>
-      Tipo
+      ${t("Tipo")}
       <input type="text" value="${fieldTypeLabel(field)}" disabled />
     </label>
     ${field.type === "rating" ? ratingSettingsMarkup(field) : ""}
     <div class="danger-save-row">
-      <button type="button" class="trash-button" data-action="delete" aria-label="Elimina campo">
+      <button type="button" class="trash-button" data-action="delete" aria-label="${t("Elimina campo")}">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 6h18" />
           <path d="M8 6V4h8v2" />
@@ -618,7 +655,7 @@ function renderFieldDetail(category, field) {
           <path d="M14 11v6" />
         </svg>
       </button>
-      <button type="submit" class="primary-button full">Salva campo</button>
+      <button type="submit" class="primary-button full">${t("Salva campo")}</button>
     </div>
   `;
 
@@ -631,6 +668,7 @@ function renderFieldDetail(category, field) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     try {
+      if (data.label === fieldLabel(field)) data.label = field.label;
       if (previewMode) {
         updateDraftField(field.id, data);
         state.editingFieldId = field.id;
@@ -640,13 +678,13 @@ function renderFieldDetail(category, field) {
       await state.catalog.updateField(category.id, field.id, data);
       state.editingFieldId = field.id;
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
   const deleteButton = form.querySelector('[data-action="delete"]');
   deleteButton?.addEventListener("click", async () => {
-    const confirmed = confirmIrreversibleDelete(`Eliminare il campo "${field.label}"?`);
+    const confirmed = confirmIrreversibleDelete(t('Eliminare il campo "{0}"?', fieldLabel(field)));
     if (!confirmed) return;
     try {
       if (previewMode) {
@@ -659,7 +697,7 @@ function renderFieldDetail(category, field) {
       state.editingFieldId = null;
       return;
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
@@ -678,7 +716,7 @@ function ratingSettingsMarkup(field) {
         <input name="max" type="number" value="${escapeHtml(field.max ?? 10)}" step="0.1" />
       </label>
       <label>
-        Step
+        ${t("Step")}
         <input name="step" type="number" value="${escapeHtml(field.step ?? 0.5)}" step="0.1" />
       </label>
     </div>
@@ -802,7 +840,7 @@ function attachFieldDrag(row, category, field) {
       }
       await state.catalog.moveField(category.id, draggedId, Number(row.dataset.index));
     } catch (error) {
-      alert(error.message);
+      alert(t(error.message));
     }
   });
 
@@ -823,8 +861,8 @@ function categoryTile(category) {
   button.style.setProperty("--category-color", category.color);
   button.innerHTML = `
     <span class="tile-icon">${categoryIcon(category)}</span>
-    <strong>${escapeHtml(category.name)}</strong>
-    <span>${countItems(category.id)} ${countItems(category.id) === 1 ? "elemento" : "elementi"}</span>
+    <strong>${escapeHtml(categoryLabel(category.name))}</strong>
+    <span>${countItems(category.id)} ${countItems(category.id) === 1 ? t("elemento") : t("elementi")}</span>
   `;
   button.addEventListener("click", async () => {
     state.editingFieldId = null;
@@ -838,8 +876,8 @@ function cardSearchButton(title, categoryName) {
   const search = document.createElement("button");
   search.type = "button";
   search.className = "ghost-button compact card-search-button";
-  search.setAttribute("aria-label", `Cerca ${title} ${categoryName}`);
-  search.title = "Cerca sul web";
+  search.setAttribute("aria-label", `${t("Cerca")} ${title} ${categoryLabel(categoryName)}`);
+  search.title = t("Cerca sul web");
   search.innerHTML = `
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="11" cy="11" r="6"></circle>
@@ -855,6 +893,8 @@ function cardSearchButton(title, categoryName) {
 }
 
 function itemCard(item, category) {
+  const source = item.sharedFrom?.category || category.name;
+  const reasons = { duplicate: "Possibile duplicato", missing: "Categoria inesistente", saved: "Lasciato in Condivisi" };
   const article = document.createElement("article");
   const score = averageRating(category, item);
   const scoreLabel = score === null ? "-" : formatScore(score);
@@ -869,35 +909,41 @@ function itemCard(item, category) {
   article.innerHTML = `
     <button type="button" class="card-summary" aria-expanded="false" aria-controls="${detailsId}">
       <span>
-        <span class="status-badge" aria-label="${item.status === "done" ? "Completato" : "Da completare"}">${item.status === "done" ? "✓" : ""}</span>
+        <span class="status-badge" aria-label="${item.status === "done" ? t("Completato") : t("Da completare")}">${item.status === "done" ? "✓" : ""}</span>
         <strong>${escapeHtml(item.title)}</strong>
+
       </span>
-      <span class="score-pill" style="${scoreBadgeStyle(score)}" aria-label="${score === null ? "Nessun voto" : `Voto ${scoreLabel} su 10`}">${scoreLabel}</span>
+      <span class="score-pill" style="${scoreBadgeStyle(score)}" aria-label="${score === null ? t("Nessun voto") : t("Voto {0} su 10", scoreLabel)}">${scoreLabel}</span>
     </button>
+    ${item.sharedFrom ? `<small class="shared-reason">${t(reasons[item.sharedFrom.reason])} · ${escapeHtml(categoryLabel(source))}</small>` : ""}
     <div id="${detailsId}" class="card-details" hidden>
-      <dl class="meta-list">
-        ${metaFields.map((field) => detailRow(field, item.values[field.id])).join("")}
-      </dl>
+      <div class="card-info">
+        <dl class="meta-list">
+          ${metaFields.map((field) => detailRow(field, item.values[field.id])).join("")}
+        </dl>
+      </div>
       <div class="card-actions"></div>
     </div>
   `;
 
   const summary = article.querySelector(".card-summary");
   const details = article.querySelector(".card-details");
+  const preview = attachPreview(details, item.title, source, { year: item.values.year, director: item.values.director });
   summary.addEventListener("click", () => {
     if (Number(article.dataset.swipedUntil || 0) > Date.now()) return;
     const open = details.hidden;
     details.hidden = !open;
+    preview(open);
     summary.setAttribute("aria-expanded", String(open));
   });
   attachSwipeStatus(article, item);
 
   const actions = article.querySelector(".card-actions");
-  const search = cardSearchButton(item.title, category.name);
+  const search = cardSearchButton(item.title, source);
   const edit = document.createElement("button");
   edit.type = "button";
   edit.className = "ghost-button compact";
-  edit.textContent = "Modifica";
+  edit.textContent = t("Modifica");
   edit.addEventListener("click", () => {
     state.editingId = item.id;
     state.formCategoryId = item.categoryId;
@@ -908,15 +954,15 @@ function itemCard(item, category) {
   const share = document.createElement("button");
   share.type = "button";
   share.className = "ghost-button compact";
-  share.textContent = "Condividi";
-  share.title = "Condividi tutti i dettagli, incluse le note";
+  share.textContent = t("Condividi");
+  share.title = t("Condividi tutti i dettagli, incluse le note");
   let prepared;
   summary.addEventListener("click", () => {
     if (details.hidden || prepared) return;
     const fields = metaFields.map(field => [field.label, String(displayValue(field, item.values[field.id]))])
       .filter(([, value]) => value !== "");
     // Prepare on expansion so the share tap retains native user activation.
-    prepared = packCard([category.name, item.title, item.status, fields]).catch(() => null);
+    prepared = packCard([source, item.title, item.status, fields]).catch(() => null);
   });
   share.onclick = async () => shareLink(share, item.title, await prepared);
   actions.append(edit, share, search);
@@ -969,7 +1015,7 @@ function attachSwipeStatus(article, item) {
 function detailRow(field, value) {
   const shown = displayValue(field, value);
   if (shown === "" || shown === undefined) return "";
-  return `<div class="${isWideField(field) ? "meta-wide" : ""}"><dt>${escapeHtml(field.label)}</dt><dd>${escapeHtml(shown)}</dd></div>`;
+  return `<div class="${isWideField(field) ? "meta-wide" : ""}"><dt>${escapeHtml(fieldLabel(field))}</dt><dd>${escapeHtml(shown === exampleNote ? t(shown) : shown)}</dd></div>`;
 }
 
 function isWideField(field) {
@@ -1008,7 +1054,7 @@ function categorySelect(selectedId) {
   for (const category of state.vault.categories) {
     const option = document.createElement("option");
     option.value = category.id;
-    option.textContent = category.name;
+    option.textContent = categoryLabel(category.name);
     option.selected = category.id === selectedId;
     select.append(option);
   }
@@ -1049,6 +1095,10 @@ function controlForField(field, value) {
     textarea.name = field.id;
     textarea.rows = 4;
     textarea.value = displayValue(field, value);
+    if (value === exampleNote) {
+      textarea.value = t(exampleNote);
+      textarea.dataset.example = "true";
+    }
     return textarea;
   }
 
@@ -1096,7 +1146,7 @@ function controlForField(field, value) {
   if (field.type === "date") return inputElement("date", field.id, displayValue(field, value));
 
   return inputElement("text", field.id, displayValue(field, value), {
-    placeholder: field.type === "tags" ? "thriller, preferiti, 2026" : field.label
+    placeholder: field.type === "tags" ? "thriller, noir, 2026" : fieldLabel(field)
   });
 }
 
@@ -1133,6 +1183,10 @@ function readItemForm(category) {
   const values = {};
   for (const field of category.fields) {
     const control = refs.itemForm.elements.namedItem(field.id);
+    if (control?.dataset.example && control.value === t(exampleNote)) {
+      values[field.id] = exampleNote;
+      continue;
+    }
     values[field.id] = field.type === "rating" && control?.dataset.empty === "true" ? "" : serializeValue(field, data.get(field.id));
   }
 
@@ -1279,7 +1333,7 @@ function renderSortToolbar(sortMode) {
     button.classList.toggle("active", active);
     button.querySelector(".sort-arrow").textContent = active ? sortArrow(sortMode) : "-";
     button.setAttribute("aria-pressed", String(active));
-    button.title = sortTitle(group, active ? sortMode : null);
+    button.title = t(sortTitle(group, active ? sortMode : null));
     button.setAttribute("aria-label", button.title);
   }
 }
@@ -1364,8 +1418,8 @@ function editableCategoryKind(kind) {
 }
 
 function categoryKindLabel(kind) {
-  if (kind === "review") return "Revisione import";
-  return String(kind || "custom");
+  if (kind === "review") return t("Revisione import");
+  return groupLabel(kind || "custom");
 }
 
 function categoryKindChoices() {
@@ -1391,7 +1445,7 @@ function renderCategoryKindPickers() {
       option.dataset.kindOption = "";
       option.setAttribute("role", "option");
       option.setAttribute("aria-selected", String(input.value === kind));
-      option.textContent = kind;
+      option.textContent = groupLabel(kind);
       options.append(option);
     }
 
@@ -1433,7 +1487,7 @@ function syncCategoryKindPicker(picker) {
   const input = picker.querySelector('input[name="kind"]');
   const trigger = picker.querySelector("[data-kind-trigger]");
   const value = input.value || "custom";
-  trigger.textContent = value;
+  trigger.textContent = groupLabel(value);
   for (const option of picker.querySelectorAll("[data-kind-option]")) {
     option.setAttribute("aria-selected", String(option.dataset.kind === value));
   }
@@ -1454,7 +1508,7 @@ function itemMatchesQuery(item, query) {
 }
 
 function categoryMatchesQuery(category, query) {
-  if (category.name.toLowerCase().includes(query)) return true;
+  if (categoryLabel(category.name).toLowerCase().includes(query)) return true;
   return state.vault.items.some((item) => item.categoryId === category.id && itemMatchesQuery(item, query));
 }
 
@@ -1463,7 +1517,7 @@ function searchQuery() {
 }
 
 function formatScore(score) {
-  return new Intl.NumberFormat("it-IT", { maximumFractionDigits: 1 }).format(score);
+  return new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(score);
 }
 
 function fieldTypeLabel(field) {
@@ -1475,7 +1529,7 @@ function fieldTypeLabel(field) {
     date: "Data",
     tags: "Tag"
   };
-  return labels[field.type] || field.type;
+  return t(labels[field.type] || field.type);
 }
 
 function themeLabel(theme) {
@@ -1485,8 +1539,8 @@ function themeLabel(theme) {
 }
 
 function confirmIrreversibleDelete(message) {
-  const answer = window.prompt(`${message}\n\nOperazione irreversibile: per eliminare digita la parola elimina.`);
-  return String(answer || "").trim().toLowerCase() === "elimina";
+  const answer = window.prompt(`${message}\n\n${t("Operazione irreversibile. Digita “{0}” per confermare.", t("elimina"))}`);
+  return String(answer || "").trim().toLowerCase() === t("elimina");
 }
 
 function categoryIcon(category) {
@@ -1503,11 +1557,11 @@ function categoryIcon(category) {
 
 function importReportText(report) {
   return [
-    "Import completato in merge.",
-    `${report.categoriesMerged} categorie unite.`,
-    `${report.categoriesAdded} categorie aggiunte.`,
-    `${report.itemsAdded} card aggiunte.`,
-    `${report.duplicatesFlagged} possibili duplicati spostati in revisione.`
+    t("Import completato in merge."),
+    `${report.categoriesMerged} ${t("categorie unite.")}`,
+    `${report.categoriesAdded} ${t("categorie aggiunte.")}`,
+    `${report.itemsAdded} ${t("card aggiunte.")}`,
+    `${report.duplicatesFlagged} ${t("possibili duplicati spostati in revisione.")}`
   ].join("\n");
 }
 
@@ -1525,14 +1579,14 @@ function renderMovieListCategoryOptions() {
 
   const temporaryOption = document.createElement("option");
   temporaryOption.value = "";
-  temporaryOption.textContent = "Crea lista temporanea";
+  temporaryOption.textContent = t("Crea lista temporanea");
   refs.movieListCategory.append(temporaryOption);
 
   for (const category of state.vault.categories) {
     if (category.kind === "review") continue;
     const option = document.createElement("option");
     option.value = category.id;
-    option.textContent = category.name;
+    option.textContent = categoryLabel(category.name);
     refs.movieListCategory.append(option);
   }
 }
@@ -1557,38 +1611,38 @@ async function submitMovieListImport(event) {
     refs.movieListImportDialog.close();
     alert(movieListImportReportText(report));
   } catch (error) {
-    refs.movieListPreview.textContent = error.message;
+    refs.movieListPreview.textContent = t(error.message);
   }
 }
 
 function renderMovieListImportPreview(parsed = parseMovieListText(refs.movieListText.value)) {
   if (!refs.movieListText.value.trim()) {
-    refs.movieListPreview.textContent = "Una riga per elemento. Per il voto usa Titolo; 8 oppure Titolo 8.5.";
+    refs.movieListPreview.textContent = t("Una riga per elemento. Per il voto usa Titolo; 8 oppure Titolo 8.5.");
     return;
   }
 
   const lines = [];
   if (parsed.entries.length) {
-    lines.push(`${parsed.entries.length} ${parsed.entries.length === 1 ? "film pronto" : "film pronti"} per l'import.`);
+    lines.push(t("Pronti per l’import: {0}", parsed.entries.length));
   }
   if (parsed.skippedHeaders.length) {
-    lines.push("Intestazione ignorata.");
+    lines.push(t("Intestazione ignorata."));
   }
   if (parsed.errors.length) {
-    lines.push("Correggi prima queste righe:");
-    lines.push(...parsed.errors.slice(0, 4));
-    if (parsed.errors.length > 4) lines.push(`Altri ${parsed.errors.length - 4} errori non mostrati.`);
+    lines.push(t("Correggi prima queste righe:"));
+    lines.push(...parsed.errors.slice(0, 4).map(error => t("Riga {0}: il voto deve essere tra 0 e 10.", error.match(/\d+/)?.[0])));
+    if (parsed.errors.length > 4) lines.push(t("Altri {0} errori non mostrati.", parsed.errors.length - 4));
   }
 
-  refs.movieListPreview.textContent = lines.join("\n") || "Nessun film valido trovato.";
+  refs.movieListPreview.textContent = lines.join("\n") || t("Nessun film valido trovato.");
 }
 
 function movieListImportReportText(report) {
   return [
-    "Import film completato.",
-    `${report.itemsAdded} card aggiunte in "${report.categoryName}".`,
-    report.categoryCreated ? "E stata creata una lista temporanea." : "Import nella lista selezionata.",
-    `${report.duplicatesFlagged} possibili duplicati spostati in revisione.`
+    t("Import film completato."),
+    `${categoryLabel(report.categoryName)} · ${report.itemsAdded} ${t("card aggiunte.")}`,
+    report.categoryCreated ? t("E stata creata una lista temporanea.") : t("Import nella lista selezionata."),
+    `${report.duplicatesFlagged} ${t("possibili duplicati spostati in revisione.")}`
   ].join("\n");
 }
 
@@ -1662,7 +1716,7 @@ async function readSharedCard() {
   } catch {
     if (hash !== location.hash) return;
     history.replaceState(null, "", location.pathname + location.search);
-    alert("Scheda non disponibile. Chiedi il link completo creato con Condividi.");
+    alert(t("Scheda non disponibile. Chiedi il link completo creato con Condividi."));
   }
 }
 
@@ -1676,22 +1730,23 @@ function showSharedCard(card) {
     <div class="share-content" tabindex="0">
       <small></small>
       <h2 id="sharedTitle"></h2>
-      <dl class="meta-list"></dl>
+      <div class="card-info"><dl class="meta-list"></dl></div>
     </div>
     <footer>
       <div role="status"></div>
       <div class="card-actions share-actions">
-        <button class="ghost-button compact">Chiudi</button>
-        <button class="primary-button compact">Aggiungi</button>
+        <button class="ghost-button compact">${t("Chiudi")}</button>
+        <button class="primary-button compact">${t("Aggiungi")}</button>
       </div>
       <div class="card-actions share-choice" hidden>
-        <button class="ghost-button compact">Annulla</button>
-        <button class="primary-button compact" data-status="planned">Da vedere</button>
-        <button class="primary-button compact" data-status="done">Visti</button>
+        <button class="ghost-button compact">${t("Annulla")}</button>
+        <button class="primary-button compact" data-status="planned">${t("Non visto")}</button>
+        <button class="primary-button compact" data-status="done">${t("Visto")}</button>
+        <button class="ghost-button compact" data-status="shared">${t("Lascia in Condivisi")}</button>
       </div>
     </footer>`;
   const labels = { done: "Completato", planned: "Da completare", "in-progress": "In corso" };
-  dialog.querySelector("small").textContent = ["Scheda condivisa", category, labels[status]].join(" · ");
+  dialog.querySelector("small").textContent = [t("Scheda condivisa"), categoryLabel(category), t(labels[status])].join(" · ");
   dialog.querySelector("h2").textContent = title;
   dialog.querySelector("dl").innerHTML = fields.map(([label, value]) =>
     detailRow({ label, type: "textarea" }, value)).join("");
@@ -1704,7 +1759,7 @@ function showSharedCard(card) {
   function chooseStatus(open) {
     actions.hidden = open;
     choice.hidden = !open;
-    message.textContent = open ? "Aggiungi a…" : "";
+    message.textContent = open ? t("L’hai già visto?") : "";
     (open ? choice.querySelector("[data-status]") : add).focus();
   }
   add.onclick = () => chooseStatus(true);
@@ -1714,21 +1769,25 @@ function showSharedCard(card) {
       const buttons = choice.querySelectorAll("button");
       buttons.forEach(control => control.disabled = true);
       try {
-        const destination = await state.catalog.addSharedCard(card, button.dataset.status);
-        actions.hidden = false;
-        choice.hidden = true;
-        add.disabled = true;
-        add.textContent = "Aggiunto";
-        message.textContent = destination + " · " + button.textContent;
-        close.focus();
+        const id = await state.catalog.addSharedCard(card, button.dataset.status);
+        dialog.close();
+        closeMobileMenu();
+        refs.searchInput.value = "";
+        state.pendingScrollItemId = id;
+        renderCurrentView();
       } catch {
         buttons.forEach(control => control.disabled = false);
-        message.textContent = "Salvataggio non riuscito. Riprova.";
+        message.textContent = t("Salvataggio non riuscito. Riprova.");
       }
     };
   });
   const payload = history.state?.remandioCard;
+  const preview = attachPreview(dialog, title, category, {
+    year: fields.find(([label]) => textKey(label) === "anno")?.[1],
+    director: fields.find(([label]) => textKey(label) === "regia")?.[1]
+  });
   dialog.onclose = () => {
+    preview(false);
     if (payload && history.state?.remandioCard === payload) {
       history.replaceState(null, "", location.pathname + location.search);
     }
@@ -1736,11 +1795,12 @@ function showSharedCard(card) {
   };
   document.body.append(dialog);
   dialog.showModal();
+  preview(true);
 }
 
 async function shareLink(button, title, payload) {
   if (!payload) {
-    alert("Impossibile comprimere la scheda. Verifica che il browser sia aggiornato e che i dati non superino 128 KiB.");
+    alert(t("Impossibile comprimere la scheda. Verifica che il browser sia aggiornato e che i dati non superino 128 KiB."));
     return;
   }
   const url = location.origin + location.pathname + "#r1=" + payload;
@@ -1754,9 +1814,9 @@ async function shareLink(button, title, payload) {
   }
   try {
     await navigator.clipboard.writeText(url);
-    button.textContent = "Link copiato";
-    setTimeout(() => { button.textContent = "Condividi"; }, 2200);
+    button.textContent = t("Link copiato");
+    setTimeout(() => { button.textContent = t("Condividi"); }, 2200);
   } catch {
-    prompt("Copia il link completo", url);
+    prompt(t("Copia il link completo"), url);
   }
 }
