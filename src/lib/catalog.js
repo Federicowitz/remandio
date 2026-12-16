@@ -12,8 +12,8 @@ import {
   textKey,
   titleSimilarity,
   validateItem
-} from "./schema.js?v=21";
-import { exportVault, loadVault, saveVault } from "./storage.js?v=21";
+} from "./schema.js?v=22";
+import { exportVault, loadVault, saveVault } from "./storage.js?v=22";
 
 const CATEGORY_NAME_MAX_LENGTH = 32;
 

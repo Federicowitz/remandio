@@ -126,12 +126,13 @@ test("merge maps same-label fields with different IDs and retains distinct colli
 
 test("concurrent mutations and export see every preceding committed update", async () => {
   const { catalog, read } = await fixture();
+  const initialCount = read().items.length;
   const calls = Array.from({ length: 12 }, (_, i) => catalog.upsertItem("films", { title: `Film ${i}`, values: {} }));
   calls.push(catalog.setTheme("dark"));
   const exported = catalog.exportJson();
   await Promise.all(calls);
-  assert.equal(JSON.parse(await exported).items.length, 13);
-  assert.equal(read().items.length, 13);
+  assert.equal(JSON.parse(await exported).items.length, initialCount + 12);
+  assert.equal(read().items.length, initialCount + 12);
   assert.equal(read().preferences.theme, "dark");
 });
 

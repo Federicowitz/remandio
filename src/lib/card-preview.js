@@ -1,4 +1,13 @@
-import { textKey, titleSimilarity } from "./schema.js?v=21";
+import { textKey, titleSimilarity } from "./schema.js?v=22";
+
+import { language as interfaceLanguage, t } from "./i18n.js?v=1";
+
+const seriesTerms = { it: "serie televisiva", en: "TV series", fr: "série télévisée", de: "Fernsehserie", es: "serie de televisión", pt: "série de televisão" };
+const filmTerms = { it: "Film", en: "Film", fr: "film", de: "Film", es: "película", pt: "filme" };
+
+export function previewLanguages(kind, selected = interfaceLanguage) {
+  return [...new Set(kind === "film" ? ["en", selected] : [selected, "en"])];
+}
 
 const trusted = url => /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(url);
 const baseTitle = title => title.replace(/\s+\([^()]*\)$/, "");
@@ -10,8 +19,8 @@ function scorePage(page, title, kind, hints) {
   const info = (page.title.slice(name.length) + " " + (page.description || "")).toLowerCase();
   if (/disambig|soundtrack|colonna sonora|video game|videogioco|novel|romanzo|album|actor|actress|attore|attrice/.test(info)
       || /^(list of |lista di |episodi di )/i.test(name)) return -1;
-  const film = /\bfilms?\b/.test(info);
-  const series = /serie televisiva|serie tv|tv series|television series/.test(info);
+  const film = /\bfilms?\b|película|filme\b|spielfilm/.test(info);
+  const series = /serie televisiva|serie tv|tv series|television series|série télévisée|fernsehserie|serie de televisión|série de televisão/.test(info);
   if (kind === "film" && series || kind === "series" && film && !series) return -1;
   const relevant = kind === "film" ? film : kind === "series" && series;
   const initials = name.toLowerCase().replace(/^the /, "").match(/\b[a-z0-9]/g)?.join("") || "";
@@ -34,7 +43,7 @@ export async function searchPreviews(title, category, signal, hints = {}, all = 
     ["serietv", "serietelevisiva", "tvseries"].includes(textKey(category)) ? "series" : "other";
   if (kind === "series") title = baseTitle(title);
   if (!textKey(title)) return [];
-  const languages = kind === "film" ? ["en", "it"] : ["it", "en"];
+  const languages = previewLanguages(kind);
   const results = [];
   const queries = languages.map(language => ({ language, query: title }));
   // Both spellings refer to real films. Keep both in the selection.
@@ -42,7 +51,7 @@ export async function searchPreviews(title, category, signal, hints = {}, all = 
   for (const search of queries) {
     const { language, query } = search;
     if (signal?.aborted) break;
-    const qualifier = kind === "series" ? (language === "it" ? "serie televisiva" : "TV series") : category;
+    const qualifier = kind === "series" ? seriesTerms[language] : kind === "film" ? filmTerms[language] : category;
     const params = new URLSearchParams({
       action: "query", generator: "search", gsrsearch: query + " " + qualifier,
       gsrlimit: "10", prop: "pageimages|langlinks|description", lllang: "en", piprop: "thumbnail", pilicense: "any",
@@ -59,7 +68,7 @@ export async function searchPreviews(title, category, signal, hints = {}, all = 
     for (const page of pages) {
       const score = scorePage(page, query, kind, hints);
       if (score < 0) continue;
-      if (kind === "series" && language === "it" && textKey(baseTitle(page.title)) === textKey(query)
+      if (kind === "series" && language !== "en" && textKey(baseTitle(page.title)) === textKey(query)
           && page.langlinks?.[0]?.title) queries[1].query = baseTitle(page.langlinks[0].title);
       const url = page.thumbnail?.source;
       if (!trusted(url) || results.some(r => r.url.split("?")[0] === url.split("?")[0])) continue;
@@ -90,7 +99,7 @@ async function loadPreview(title, category, signal, hints, selected) {
   const preferred = selected === undefined ? preference(id) : selected;
   const cache = await globalThis.caches?.open("remandio-previews-v1").catch(() => null);
   const key = new URL("./preview", location.href);
-  key.search = new URLSearchParams({ id, choice: preferred?.url || "auto" });
+  key.search = new URLSearchParams({ id, choice: preferred?.url || "auto-" + interfaceLanguage });
   const cached = await cache?.match(key).catch(() => null);
   if (cached && (!navigator.onLine || Date.now() - Number(cached.headers.get("saved")) < 7 * 86400000)) {
     return { ...JSON.parse(decodeURIComponent(cached.headers.get("preview"))), blob: await cached.blob() };
@@ -126,7 +135,7 @@ function zoom(result) {
   dialog.setAttribute("aria-label", result.title);
   const close = document.createElement("button");
   close.className = "ghost-button compact";
-  close.textContent = "Chiudi";
+  close.textContent = t("Chiudi");
   const caption = document.createElement("small");
   caption.textContent = result.title + " · Wikipedia " + result.language.toUpperCase();
   const enlarged = new Image();
@@ -145,12 +154,12 @@ function zoom(result) {
 async function choosePoster(title, category, hints, current, show) {
   const dialog = document.createElement("dialog");
   dialog.className = "modal-dialog poster-picker";
-  dialog.setAttribute("aria-label", "Scegli locandina");
+  dialog.setAttribute("aria-label", t("Scegli locandina"));
   dialog.innerHTML = `
-    <header><h2>Scegli locandina</h2><button class="ghost-button compact">Chiudi</button></header>
-    <div role="status">Cerco altre immagini…</div>
+    <header><h2>${t("Scegli locandina")}</h2><button class="ghost-button compact">${t("Chiudi")}</button></header>
+    <div role="status">${t("Cerco altre immagini…")}</div>
     <div class="poster-options"></div>
-    <button class="ghost-button compact" data-auto>Usa selezione automatica</button>`;
+    <button class="ghost-button compact" data-auto>${t("Usa selezione automatica")}</button>`;
   const grid = dialog.querySelector(".poster-options");
   const status = dialog.querySelector('[role="status"]');
   const controller = new AbortController();
@@ -163,7 +172,7 @@ async function choosePoster(title, category, hints, current, show) {
   async function select(option) {
     grid.inert = true;
     dialog.querySelector("[data-auto]").disabled = true;
-    status.textContent = "Caricamento…";
+    status.textContent = t("Caricamento…");
     try {
       const result = await loadPreview(title, category, controller.signal, hints, option);
       if (!dialog.open) return;
@@ -173,7 +182,7 @@ async function choosePoster(title, category, hints, current, show) {
       else localStorage.removeItem(id);
       dialog.close();
     } catch {
-      status.textContent = "Impossibile salvare la scelta. Riprova.";
+      status.textContent = t("Impossibile salvare la scelta. Riprova.");
       grid.inert = false;
       dialog.querySelector("[data-auto]").disabled = false;
     }
@@ -184,7 +193,7 @@ async function choosePoster(title, category, hints, current, show) {
   auto.onclick = () => select(null);
   const options = await searchPreviews(title, category, controller.signal, hints, true);
   if (!dialog.open) return;
-  status.textContent = "Nessun’altra immagine disponibile.";
+  status.textContent = t("Nessun’altra immagine disponibile.");
   for (const option of options) {
     const button = document.createElement("button");
     button.setAttribute("aria-pressed", String(current.url === option.url));
@@ -193,7 +202,7 @@ async function choosePoster(title, category, hints, current, show) {
     image.referrerPolicy = "no-referrer";
     image.alt = "";
     image.onload = () => {
-      if (option.url !== current.url && !grid.inert) status.textContent = "La scelta rimane su questo dispositivo.";
+      if (option.url !== current.url && !grid.inert) status.textContent = t("La scelta rimane su questo dispositivo.");
     };
     image.onerror = () => button.remove();
     image.src = option.url;
@@ -243,7 +252,7 @@ export function attachPreview(details, title, category, hints = {}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "card-preview";
-  button.title = "Ingrandisci · Tieni premuto per cambiare locandina";
+  button.title = t("Ingrandisci · Tieni premuto per cambiare locandina");
   button.setAttribute("aria-label", button.title);
   async function show(result, signal) {
     const image = new Image();
