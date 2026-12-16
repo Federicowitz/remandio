@@ -1,56 +1,103 @@
-import { textKey } from "./schema.js?v=21";
+import { textKey, titleSimilarity } from "./schema.js?v=21";
 
-export async function findPreview(title, category, signal, skipUrl) {
-  const film = textKey(category) === "film";
-  const series = ["serietv", "serietelevisiva", "tvseries"].includes(textKey(category));
-  if (series) title = title.replace(/\s*\((serie televisiva|serie tv|tv series)\)$/i, "");
-  let key = textKey(title);
-  if (!key) return;
-  for (const language of film ? ["en", "it"] : ["it", "en"]) {
-    const qualifier = series ? (language === "it" ? "serie televisiva" : "TV series") : category;
-    const params = new URLSearchParams({
-      action: "query", generator: "search", gsrsearch: title + " " + qualifier,
-      gsrlimit: "5", prop: "pageimages|langlinks", lllang: "en", piprop: "thumbnail", pilicense: "any",
-      pithumbsize: "500", format: "json", formatversion: "2", origin: "*"
-    });
-    const response = await fetch("https://" + language + ".wikipedia.org/w/api.php?" + params, {
-      signal, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store"
-    });
-    if (!response.ok) continue;
-    const pages = (await response.json()).query?.pages ?? [];
-    const match = pages.sort((a, b) => a.index - b.index).find(page => {
-      const suffix = page.title.match(/\s+\(([^()]*)\)$/);
-      if (suffix && film && !/\bfilm\b/i.test(suffix[1])) return false;
-      if (suffix && series && !/serie televisiva|serie tv|tv series/i.test(suffix[1])) return false;
-      const name = suffix ? page.title.slice(0, suffix.index) : page.title;
-      return textKey(name) === key;
-    });
-    const url = match?.thumbnail?.source;
-    if (url !== skipUrl && /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(url)) {
-      return { url, title: match.title, language };
-    }
-    if (series && language === "it" && match?.langlinks?.[0]?.title) {
-      title = match.langlinks[0].title.replace(/\s*\(.*\)$/, "");
-      key = textKey(title);
-    }
-  }
+const trusted = url => /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(url);
+const baseTitle = title => title.replace(/\s+\([^()]*\)$/, "");
+
+function scorePage(page, title, kind, hints) {
+  const name = baseTitle(page.title);
+  const key = textKey(title);
+  const candidate = textKey(name);
+  const info = (page.title.slice(name.length) + " " + (page.description || "")).toLowerCase();
+  if (/disambig|soundtrack|colonna sonora|video game|videogioco|novel|romanzo|album|actor|actress|attore|attrice/.test(info)
+      || /^(list of |lista di |episodi di )/i.test(name)) return -1;
+  const film = /\bfilms?\b/.test(info);
+  const series = /serie televisiva|serie tv|tv series|television series/.test(info);
+  if (kind === "film" && series || kind === "series" && film && !series) return -1;
+  const relevant = kind === "film" ? film : kind === "series" && series;
+  const initials = name.toLowerCase().replace(/^the /, "").match(/\b[a-z0-9]/g)?.join("") || "";
+  const rank = page.index || 1;
+  let score = 0;
+  if (candidate === key) score = 100;
+  else if (key.length >= 3 && initials.startsWith(key)) score = 82;
+  else if (key.length >= 4 && candidate.includes(key)) score = 68;
+  else if (key.length >= 4 && key.length <= 160 && titleSimilarity(name, title) >= .76) score = 72;
+  else if (relevant && rank <= 3) score = 32;
+  else return -1;
+  if (hints.year && info.includes(String(hints.year))) score += 45;
+  if (textKey(hints.director) && textKey(info).includes(textKey(hints.director))) score += 40;
+  if (/film series|serie di film/.test(info)) score -= 15;
+  return score + (relevant ? 12 : 0) - 3 * rank;
 }
 
-// Keep thumbnails separate from both the app shell and the user's archive.
-async function loadPreview(title, category, signal) {
+export async function searchPreviews(title, category, signal, hints = {}, all = false) {
+  const kind = textKey(category) === "film" ? "film" :
+    ["serietv", "serietelevisiva", "tvseries"].includes(textKey(category)) ? "series" : "other";
+  if (kind === "series") title = baseTitle(title);
+  if (!textKey(title)) return [];
+  const languages = kind === "film" ? ["en", "it"] : ["it", "en"];
+  const results = [];
+  const queries = languages.map(language => ({ language, query: title }));
+  // Both spellings refer to real films. Keep both in the selection.
+  if (kind === "film" && textKey(title) === "maninblack") queries.splice(1, 0, { language: "en", query: "Men in Black" });
+  for (const search of queries) {
+    const { language, query } = search;
+    if (signal?.aborted) break;
+    const qualifier = kind === "series" ? (language === "it" ? "serie televisiva" : "TV series") : category;
+    const params = new URLSearchParams({
+      action: "query", generator: "search", gsrsearch: query + " " + qualifier,
+      gsrlimit: "10", prop: "pageimages|langlinks|description", lllang: "en", piprop: "thumbnail", pilicense: "any",
+      pithumbsize: "500", format: "json", formatversion: "2", origin: "*"
+    });
+    let pages;
+    try {
+      const response = await fetch("https://" + language + ".wikipedia.org/w/api.php?" + params, {
+        signal, credentials: "omit", referrerPolicy: "no-referrer"
+      });
+      if (!response.ok) continue;
+      pages = (await response.json()).query?.pages ?? [];
+    } catch { continue; }
+    for (const page of pages) {
+      const score = scorePage(page, query, kind, hints);
+      if (score < 0) continue;
+      if (kind === "series" && language === "it" && textKey(baseTitle(page.title)) === textKey(query)
+          && page.langlinks?.[0]?.title) queries[1].query = baseTitle(page.langlinks[0].title);
+      const url = page.thumbnail?.source;
+      if (!trusted(url) || results.some(r => r.url.split("?")[0] === url.split("?")[0])) continue;
+      results.push({ url, title: page.title, language, score });
+    }
+    if (!all && results.some(r => r.score >= 97) && !hints.year && !hints.director) break;
+  }
+  return results.sort((a, b) => b.score - a.score);
+}
+
+export async function findPreview(title, category, signal, skipUrl) {
+  return (await searchPreviews(title, category, signal, {}, Boolean(skipUrl))).find(r => r.url !== skipUrl);
+}
+
+function preferenceKey(title, category, hints) {
+  return "remandio-poster:" + JSON.stringify([textKey(category), textKey(title), String(hints.year || ""), textKey(hints.director)]);
+}
+
+function preference(key) {
+  try {
+    const choice = JSON.parse(localStorage.getItem(key));
+    if (trusted(choice?.url)) return choice;
+  } catch { /* Private browsing can block storage. */ }
+}
+
+async function loadPreview(title, category, signal, hints, selected) {
+  const id = preferenceKey(title, category, hints);
+  const preferred = selected === undefined ? preference(id) : selected;
   const cache = await globalThis.caches?.open("remandio-previews-v1").catch(() => null);
   const key = new URL("./preview", location.href);
-  key.search = new URLSearchParams({ title: textKey(title), category: textKey(category) });
+  key.search = new URLSearchParams({ id, choice: preferred?.url || "auto" });
   const cached = await cache?.match(key).catch(() => null);
   if (cached && (!navigator.onLine || Date.now() - Number(cached.headers.get("saved")) < 7 * 86400000)) {
     return { ...JSON.parse(decodeURIComponent(cached.headers.get("preview"))), blob: await cached.blob() };
   }
   if (!navigator.onLine || signal.aborted) return;
-  let previous;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await findPreview(title, category, signal, previous);
-    if (!result) return;
-    previous = result.url;
+  const candidates = preferred ? [preferred] : await searchPreviews(title, category, signal, hints);
+  for (const result of candidates.slice(0, 4)) {
     const response = await fetch(result.url, { credentials: "omit", referrerPolicy: "no-referrer", signal }).catch(() => null);
     if (signal.aborted) return;
     if (!response?.ok || !response.headers.get("content-type")?.startsWith("image/")) continue;
@@ -64,61 +111,162 @@ async function loadPreview(title, category, signal) {
     }
     return { ...result, blob };
   }
+  if (!selected && !signal.aborted && candidates.length) {
+    const more = await searchPreviews(title, category, signal, hints, true);
+    for (const option of more.filter(r => !candidates.some(c => c.url === r.url)).slice(0, 3)) {
+      const fallback = await loadPreview(title, category, signal, hints, option);
+      if (fallback) return fallback;
+    }
+  }
 }
 
-export function attachPreview(details, title, category) {
+function zoom(result) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal-dialog preview-dialog";
+  dialog.setAttribute("aria-label", result.title);
+  const close = document.createElement("button");
+  close.className = "ghost-button compact";
+  close.textContent = "Chiudi";
+  const caption = document.createElement("small");
+  caption.textContent = result.title + " · Wikipedia " + result.language.toUpperCase();
+  const enlarged = new Image();
+  enlarged.alt = result.title;
+  enlarged.src = URL.createObjectURL(result.blob);
+  dialog.append(enlarged, caption, close);
+  dialog.onclick = () => dialog.close();
+  dialog.onclose = () => {
+    URL.revokeObjectURL(enlarged.src);
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function choosePoster(title, category, hints, current, show) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal-dialog poster-picker";
+  dialog.setAttribute("aria-label", "Scegli locandina");
+  dialog.innerHTML = `
+    <header><h2>Scegli locandina</h2><button class="ghost-button compact">Chiudi</button></header>
+    <div role="status">Cerco altre immagini…</div>
+    <div class="poster-options"></div>
+    <button class="ghost-button compact" data-auto>Usa selezione automatica</button>`;
+  const grid = dialog.querySelector(".poster-options");
+  const status = dialog.querySelector('[role="status"]');
+  const controller = new AbortController();
+  const id = preferenceKey(title, category, hints);
+  dialog.querySelector("header button").onclick = () => dialog.close();
+  dialog.onclose = () => { controller.abort(); dialog.remove(); };
+  document.body.append(dialog);
+  dialog.showModal();
+
+  async function select(option) {
+    grid.inert = true;
+    dialog.querySelector("[data-auto]").disabled = true;
+    status.textContent = "Caricamento…";
+    try {
+      const result = await loadPreview(title, category, controller.signal, hints, option);
+      if (!dialog.open) return;
+      if (!result) throw new Error();
+      await show(result);
+      if (option) localStorage.setItem(id, JSON.stringify(option));
+      else localStorage.removeItem(id);
+      dialog.close();
+    } catch {
+      status.textContent = "Impossibile salvare la scelta. Riprova.";
+      grid.inert = false;
+      dialog.querySelector("[data-auto]").disabled = false;
+    }
+  }
+
+  const auto = dialog.querySelector("[data-auto]");
+  auto.hidden = !preference(id);
+  auto.onclick = () => select(null);
+  const options = await searchPreviews(title, category, controller.signal, hints, true);
+  if (!dialog.open) return;
+  status.textContent = "Nessun’altra immagine disponibile.";
+  for (const option of options) {
+    const button = document.createElement("button");
+    button.setAttribute("aria-pressed", String(current.url === option.url));
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.referrerPolicy = "no-referrer";
+    image.alt = "";
+    image.onload = () => {
+      if (option.url !== current.url && !grid.inert) status.textContent = "La scelta rimane su questo dispositivo.";
+    };
+    image.onerror = () => button.remove();
+    image.src = option.url;
+    button.append(image, option.title + " · " + option.language.toUpperCase());
+    button.onclick = () => select(option);
+    grid.append(button);
+  }
+}
+
+function bindPosterActions(button, enlarge, choose) {
+  let timer;
+  let held = false;
+  function cancel() { clearTimeout(timer); }
+  button.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.stopPropagation();
+    held = false;
+    const { clientX, clientY } = event;
+    button.onpointermove = move => {
+      if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 10) cancel();
+    };
+    timer = setTimeout(() => { held = true; choose(); }, 550);
+  };
+  button.onpointerup = button.onpointerleave = button.onpointercancel = cancel;
+  button.oncontextmenu = event => {
+    event.preventDefault();
+    cancel();
+    if (!held) choose();
+    held = true;
+  };
+  button.onclick = event => {
+    if (!held || event.detail === 0) enlarge();
+    held = false;
+  };
+  button.onkeydown = event => {
+    if (event.key === "F10" && event.shiftKey) {
+      event.preventDefault();
+      choose();
+    }
+  };
+}
+
+export function attachPreview(details, title, category, hints = {}) {
   let request;
-  let loaded = false;
+  let current;
+  const info = details.querySelector(".card-info");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "card-preview";
+  button.title = "Ingrandisci · Tieni premuto per cambiare locandina";
+  button.setAttribute("aria-label", button.title);
+  async function show(result, signal) {
+    const image = new Image();
+    image.alt = result.title;
+    image.draggable = false;
+    image.src = URL.createObjectURL(result.blob);
+    try { await image.decode(); } finally { URL.revokeObjectURL(image.src); }
+    if (signal?.aborted || !details.isConnected) return;
+    current = result;
+    button.replaceChildren(image);
+    if (!button.isConnected) {
+      info.prepend(button);
+      requestAnimationFrame(() => requestAnimationFrame(() => info.classList.add("has-preview")));
+    }
+  }
+  bindPosterActions(button, () => zoom(current), () => choosePoster(title, category, hints, current, show));
   return open => {
     request?.abort();
-    if (!open || loaded) return;
+    if (!open || current) return;
     request = new AbortController();
     const { signal } = request;
-    loadPreview(title, category, signal).then(result => {
-      if (!result || signal.aborted || !details.isConnected) return;
-      const image = new Image();
-      image.referrerPolicy = "no-referrer";
-      image.alt = result.title;
-      const src = URL.createObjectURL(result.blob);
-      image.onerror = () => URL.revokeObjectURL(src);
-      image.onload = () => {
-        URL.revokeObjectURL(src);
-        if (signal.aborted || !details.isConnected) return;
-        loaded = true;
-        const link = document.createElement("a");
-        link.href = result.url;
-        link.className = "card-preview";
-        link.title = "Ingrandisci · Wikipedia " + result.language.toUpperCase();
-        link.append(image);
-        link.onclick = event => {
-          event.preventDefault();
-          const dialog = document.createElement("dialog");
-          dialog.className = "modal-dialog preview-dialog";
-          dialog.setAttribute("aria-label", result.title);
-          const close = document.createElement("button");
-          close.className = "ghost-button compact";
-          close.textContent = "Chiudi";
-          const caption = document.createElement("small");
-          caption.textContent = result.title + " · Wikipedia " + result.language.toUpperCase();
-          const enlarged = new Image();
-          enlarged.alt = image.alt;
-          enlarged.src = URL.createObjectURL(result.blob);
-          dialog.append(enlarged, caption, close);
-          dialog.onclick = () => dialog.close();
-          dialog.onclose = () => {
-            URL.revokeObjectURL(enlarged.src);
-            dialog.remove();
-          };
-          document.body.append(dialog);
-          dialog.showModal();
-        };
-        const info = details.querySelector(".card-info");
-        info.prepend(link);
-        requestAnimationFrame(() => requestAnimationFrame(() => info.classList.add("has-preview")));
-      };
-      image.src = src;
-    }).catch(() => {
-      // The card remains usable offline or when the search is cancelled.
-    });
+    loadPreview(title, category, signal, hints)
+      .then(result => result && show(result, signal))
+      .catch(() => { /* Keep the card usable offline. */ });
   };
 }

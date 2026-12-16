@@ -1,4 +1,4 @@
-import { attachPreview } from "./lib/card-preview.js?v=2";
+import { attachPreview } from "./lib/card-preview.js?v=3";
 import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=28";
 import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=21";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
@@ -902,7 +902,7 @@ function itemCard(item, category) {
 
   const summary = article.querySelector(".card-summary");
   const details = article.querySelector(".card-details");
-  const preview = attachPreview(details, item.title, source);
+  const preview = attachPreview(details, item.title, source, { year: item.values.year, director: item.values.director });
   summary.addEventListener("click", () => {
     if (Number(article.dataset.swipedUntil || 0) > Date.now()) return;
     const open = details.hidden;
@@ -1748,7 +1748,10 @@ function showSharedCard(card) {
     };
   });
   const payload = history.state?.remandioCard;
-  const preview = attachPreview(dialog, title, category);
+  const preview = attachPreview(dialog, title, category, {
+    year: fields.find(([label]) => textKey(label) === "anno")?.[1],
+    director: fields.find(([label]) => textKey(label) === "regia")?.[1]
+  });
   dialog.onclose = () => {
     preview(false);
     if (payload && history.state?.remandioCard === payload) {

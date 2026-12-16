@@ -2270,3 +2270,36 @@ html[data-style="poster"] {
   max-height: 70dvh;
   object-fit: contain;
 }
+
+button.card-preview {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: zoom-in;
+}
+.card-preview img { pointer-events: none; }
+.poster-picker { padding: 18px; }
+.poster-picker header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.poster-picker h2 { font-size: 1.15rem; margin: 0; }
+.poster-picker [role="status"] { margin: 12px 0; font-size: .88rem; }
+.poster-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 12px; }
+.poster-options button {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 6px;
+  color: inherit;
+  font-size: .84rem;
+  background: transparent;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.poster-options button[aria-pressed="true"] { border-color: currentColor; }
+.poster-options img { width: 100%; height: 165px; object-fit: contain; }
+.poster-picker [data-auto] { margin-top: 16px; }
+.poster-picker [hidden] { display: none; }
