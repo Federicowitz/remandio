@@ -1,6 +1,6 @@
 import { textKey, titleSimilarity } from "./schema.js?v=23";
 
-import { language as interfaceLanguage, t } from "./i18n.js?v=4";
+import { language as interfaceLanguage, t } from "./i18n.js?v=5";
 
 const seriesTerms = { it: "serie televisiva", en: "TV series", fr: "série télévisée", de: "Fernsehserie", es: "serie de televisión", pt: "série de televisão" };
 const filmTerms = { it: "Film", en: "Film", fr: "film", de: "Film", es: "película", pt: "filme" };
@@ -207,9 +207,16 @@ async function loadPreview(title, category, signal, hints, selected) {
   }
 }
 
-function zoom(result) {
+function posterDialog(className) {
   const dialog = document.createElement("dialog");
-  dialog.className = "modal-dialog preview-dialog";
+  dialog.className = "modal-dialog " + className;
+  dialog.oncontextmenu = event => event.preventDefault();
+  dialog.ondragstart = event => event.preventDefault();
+  return dialog;
+}
+
+function zoom(result, choose) {
+  const dialog = posterDialog("preview-dialog");
   dialog.setAttribute("aria-label", result.title);
   const close = document.createElement("button");
   close.className = "ghost-button compact";
@@ -219,7 +226,15 @@ function zoom(result) {
   const enlarged = new Image();
   enlarged.alt = result.title;
   enlarged.src = URL.createObjectURL(result.blob);
-  dialog.append(enlarged, caption, close);
+  const change = document.createElement("button");
+  change.className = "primary-button compact";
+  change.textContent = t("Cambia copertina");
+  change.onclick = event => {
+    event.stopPropagation();
+    dialog.close();
+    choose();
+  };
+  dialog.append(enlarged, caption, change, close);
   dialog.onclick = () => dialog.close();
   dialog.onclose = () => {
     URL.revokeObjectURL(enlarged.src);
@@ -230,8 +245,7 @@ function zoom(result) {
 }
 
 async function choosePoster(title, category, hints, current, show) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "modal-dialog poster-picker";
+  const dialog = posterDialog("poster-picker");
   dialog.setAttribute("aria-label", t("Scegli locandina"));
   dialog.innerHTML = `
     <header><h2>${t("Scegli locandina")}</h2><button class="ghost-button compact">${t("Chiudi")}</button></header>
@@ -298,22 +312,36 @@ async function choosePoster(title, category, hints, current, show) {
 function bindPosterActions(button, enlarge, choose) {
   let timer;
   let held = false;
+  let pressing = false;
   function cancel() { clearTimeout(timer); }
   button.onpointerdown = event => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.stopPropagation();
     held = false;
+    pressing = true;
     const { clientX, clientY } = event;
     button.onpointermove = move => {
-      if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 10) cancel();
+      if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 10) abandon();
     };
-    timer = setTimeout(() => { held = true; choose(); }, 550);
+    timer = setTimeout(() => {
+      held = true;
+      button.classList.add("poster-held");
+    }, 500);
   };
-  button.onpointerup = button.onpointerleave = button.onpointercancel = cancel;
+  function abandon() {
+    cancel();
+    pressing = false;
+    button.classList.remove("poster-held");
+  }
+  button.onpointerleave = button.onpointercancel = abandon;
+  button.onpointerup = () => {
+    const open = pressing && held;
+    abandon();
+    if (open) choose();
+  };
   button.oncontextmenu = event => {
     event.preventDefault();
-    cancel();
-    if (!held) choose();
+    if (!pressing && !held) choose();
     held = true;
   };
   button.onclick = event => {
@@ -356,7 +384,7 @@ export function attachPreview(details, title, category, hints = {}) {
       <rect x="3" y="4" width="18" height="16" rx="3"/>
       <circle cx="9" cy="10" r="1.5"/>
       <path d="m4 18 5-4 3 2 4-5 5 5"/>
-    </svg>`;
+    </svg><span class="poster-add" aria-hidden="true">+</span>`;
     if (!button.isConnected) {
       info.prepend(button);
       requestAnimationFrame(() => requestAnimationFrame(() => info.classList.add("has-preview")));
@@ -366,7 +394,7 @@ export function attachPreview(details, title, category, hints = {}) {
     request?.abort();
     choosePoster(title, category, hints, current, show);
   };
-  bindPosterActions(button, () => current?.blob ? zoom(current) : choose(), choose);
+  bindPosterActions(button, () => current?.blob ? zoom(current, choose) : choose(), choose);
   return open => {
     request?.abort();
     if (!open || current || Date.now() < retryAfter) return;

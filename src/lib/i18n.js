@@ -125,6 +125,7 @@ Possibile duplicato|Possible duplicate|Doublon possible|Mögliches Duplikat|Posi
 Categoria inesistente|Missing category|Catégorie introuvable|Kategorie fehlt|Categoría inexistente|Categoria inexistente
 Lasciati in Condivisi|Kept in Shared|Gardés dans Partagés|In Geteilt belassen|En Compartidos|Em Compartilhados
 Lasciato in Condivisi|Kept in Shared|Gardé dans Partagés|In Geteilt belassen|En Compartidos|Em Compartilhados
+Cambia copertina|Change cover|Changer l’affiche|Poster ändern|Cambiar portada|Trocar capa
 Nessuna immagine|No image|Aucune image|Kein Bild|Sin imagen|Sem imagem
 Scegli locandina|Choose poster|Choisir l’affiche|Poster wählen|Elegir póster|Escolher pôster
 Cerco altre immagini…|Finding more images…|Recherche d’images…|Bilder werden gesucht…|Buscando imágenes…|Buscando imagens…

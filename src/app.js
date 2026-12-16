@@ -1,5 +1,5 @@
-import { initializeLanguage, language, t } from "./lib/i18n.js?v=4";
-import { attachPreview, recentRequests } from "./lib/card-preview.js?v=8";
+import { initializeLanguage, language, t } from "./lib/i18n.js?v=5";
+import { attachPreview, recentRequests } from "./lib/card-preview.js?v=9";
 import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=30";
 import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=23";
 import { parseMovieListText } from "./lib/import-text.js?v=1";

@@ -1,8 +1,8 @@
-const CACHE_NAME = "remandio-shell-v47";
+const CACHE_NAME = "remandio-shell-v48";
 const APP_SHELL = [
   "./", "./index.html", "./manifest.webmanifest",
   "./assets/icon-192.svg", "./assets/icon-512.svg", "./assets/apple-touch-icon.png",
-  "./src/styles.css?v=49", "./src/app.js?v=47", "./src/lib/i18n.js?v=4", "./src/lib/card-link.js?v=1", "./src/lib/card-preview.js?v=8",
+  "./src/styles.css?v=50", "./src/app.js?v=48", "./src/lib/i18n.js?v=5", "./src/lib/card-link.js?v=1", "./src/lib/card-preview.js?v=9",
   "./src/lib/catalog.js?v=30", "./src/lib/schema.js?v=23",
   "./src/lib/storage.js?v=23", "./src/lib/import-text.js?v=1"
 ];

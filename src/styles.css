@@ -2267,7 +2267,7 @@ html[data-style="poster"] {
 .preview-dialog img {
   grid-column: 1 / -1;
   width: 100%;
-  max-height: 70dvh;
+  max-height: min(68dvh, calc(100dvh - 180px));
   object-fit: contain;
 }
 
@@ -2418,4 +2418,40 @@ button.card-preview.is-empty {
 @media (prefers-reduced-motion: reduce) {
   .memory-card.lifted { translate: none; scale: none; }
   .memory-card, #languageOptions label { transition: none; }
+}
+
+.preview-dialog, .poster-picker, .card-preview {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.preview-dialog img, .poster-options img, .card-preview svg, .poster-add {
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.preview-dialog small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.preview-dialog .primary-button { justify-self: start; }
+button.card-preview.is-empty {
+  position: relative;
+  color: #ffffff83;
+  border: 1px dashed #ffffff47;
+  background: linear-gradient(145deg, #242321, #131210);
+}
+.poster-add {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font: 600 18px/1 system-ui;
+  color: var(--ink);
+  background: var(--orange);
+}
+button.card-preview:is(:active, .poster-held) { outline: 2px solid var(--orange); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  button.card-preview:active { scale: .96; }
+  button.card-preview { transition: scale .16s ease, opacity .24s ease, transform .32s ease; }
 }
