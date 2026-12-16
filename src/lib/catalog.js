@@ -8,6 +8,7 @@ import {
   normalizeField,
   normalizeVault,
   safeTag,
+  serializeValue,
   textKey,
   titleSimilarity,
   validateItem
@@ -264,6 +265,30 @@ export async function createCatalog(storage = { loadVault, saveVault, exportVaul
         categories,
         items: vault.items.filter((item) => item.categoryId !== categoryId)
       });
+    },
+    async addSharedCard([name, title, , rows], status) {
+      if (!["planned", "done"].includes(status)) throw new Error("Scegli lo stato.");
+      const categories = structuredClone(vault.categories);
+      const byName = value => categories.find(c => textKey(c.name) === textKey(value));
+      let category = byName(name) ?? byName("Condivisi");
+      if (!category) {
+        category = createCategory({ name: "Condivisi" });
+        categories.push(category);
+      }
+      const values = {};
+      for (const [label, raw] of rows) {
+        let field = category.fields.find(f => textKey(f.label) === textKey(label) && !Object.hasOwn(values, f.id));
+        if (!field || serializeValue(field, raw) === "") {
+          field = createField({ label, type: raw.includes("\n") || raw.length > 120 ? "textarea" : "text" });
+          category.fields.push(field);
+        }
+        values[field.id] = serializeValue(field, raw);
+      }
+      // The sender's rating must not override the recipient's choice.
+      const item = createItem(category.id, { title, status, values });
+      validateItem(item);
+      await persist({ ...vault, categories, items: [item, ...vault.items] });
+      return category.name;
     },
     async upsertItem(categoryId, formValues, existingId = null) {
       const category = vault.categories.find((candidate) => candidate.id === categoryId);

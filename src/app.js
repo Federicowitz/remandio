@@ -1,6 +1,7 @@
-import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=26";
+import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=27";
 import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=20";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
+import { packCard, unpackCard } from "./lib/card-link.js?v=1";
 
 const refs = {
   sideLinks: [...document.querySelectorAll(".side-link[data-view]")],
@@ -90,6 +91,8 @@ async function boot() {
   exposeAgentApi();
   registerServiceWorker();
   render();
+  window.addEventListener("hashchange", readSharedCard);
+  readSharedCard();
 }
 
 function mountSettingsPanelOverlay() {
@@ -810,6 +813,26 @@ function categoryTile(category) {
   return button;
 }
 
+function cardSearchButton(title, categoryName) {
+  const search = document.createElement("button");
+  search.type = "button";
+  search.className = "ghost-button compact card-search-button";
+  search.setAttribute("aria-label", `Cerca ${title} ${categoryName}`);
+  search.title = "Cerca sul web";
+  search.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="11" cy="11" r="6"></circle>
+      <path d="m16 16 4 4"></path>
+    </svg>
+  `;
+  search.addEventListener("click", () => {
+    const params = new URLSearchParams({ q: `${title} ${categoryName}` });
+    window.open(`https://www.google.com/search?${params.toString()}`, "_blank", "noopener,noreferrer");
+  });
+
+  return search;
+}
+
 function itemCard(item, category) {
   const article = document.createElement("article");
   const score = averageRating(category, item);
@@ -849,22 +872,7 @@ function itemCard(item, category) {
   attachSwipeStatus(article, item);
 
   const actions = article.querySelector(".card-actions");
-  const search = document.createElement("button");
-  search.type = "button";
-  search.className = "ghost-button compact card-search-button";
-  search.setAttribute("aria-label", `Cerca ${item.title} ${category.name}`);
-  search.title = "Cerca sul web";
-  search.innerHTML = `
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="11" cy="11" r="6"></circle>
-      <path d="m16 16 4 4"></path>
-    </svg>
-  `;
-  search.addEventListener("click", () => {
-    const params = new URLSearchParams({ q: `${item.title} ${category.name}` });
-    window.open(`https://www.google.com/search?${params.toString()}`, "_blank", "noopener,noreferrer");
-  });
-
+  const search = cardSearchButton(item.title, category.name);
   const edit = document.createElement("button");
   edit.type = "button";
   edit.className = "ghost-button compact";
@@ -893,7 +901,21 @@ function itemCard(item, category) {
     }, 2500);
   });
 
-  actions.append(search, edit, remove);
+  const share = document.createElement("button");
+  share.type = "button";
+  share.className = "ghost-button compact";
+  share.textContent = "Condividi";
+  share.title = "Condividi tutti i dettagli, incluse le note";
+  let prepared;
+  summary.addEventListener("click", () => {
+    if (details.hidden || prepared) return;
+    const fields = metaFields.map(field => [field.label, String(displayValue(field, item.values[field.id]))])
+      .filter(([, value]) => value !== "");
+    // Prepare on expansion so the share tap retains native user activation.
+    prepared = packCard([category.name, item.title, item.status, fields]).catch(() => null);
+  });
+  share.onclick = async () => shareLink(share, item.title, await prepared);
+  actions.append(search, share, edit, remove);
   return article;
 }
 
@@ -1616,4 +1638,121 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
+
+async function readSharedCard() {
+  const hash = location.hash;
+  document.querySelector("#sharedCard")?.remove();
+  const incoming = hash.startsWith("#r1=");
+  if (!incoming && !hash.startsWith("#scheda/")) return;
+  const payload = incoming ? hash.slice(4) : history.state?.remandioCard;
+  try {
+    if (!payload) throw new Error();
+    const card = await unpackCard(payload);
+    if (hash !== location.hash) return;
+    if (incoming) {
+      const slug = textKey(card[1]).replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
+      history.replaceState({ remandioCard: payload }, "", "#scheda/" + (slug || "condivisa"));
+    }
+    showSharedCard(card);
+  } catch {
+    if (hash !== location.hash) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    alert("Scheda non disponibile. Chiedi il link completo creato con Condividi.");
+  }
+}
+
+function showSharedCard(card) {
+  const [category, title, status, fields] = card;
+  const dialog = document.createElement("dialog");
+  dialog.id = "sharedCard";
+  dialog.className = "modal-dialog";
+  dialog.setAttribute("aria-labelledby", "sharedTitle");
+  dialog.innerHTML = `
+    <div class="share-content" tabindex="0">
+      <small></small>
+      <h2 id="sharedTitle"></h2>
+      <dl class="meta-list"></dl>
+    </div>
+    <footer>
+      <div role="status"></div>
+      <div class="card-actions share-actions">
+        <button class="ghost-button compact">Chiudi</button>
+        <button class="primary-button compact">Aggiungi</button>
+      </div>
+      <div class="card-actions share-choice" hidden>
+        <button class="ghost-button compact">Annulla</button>
+        <button class="primary-button compact" data-status="planned">Da vedere</button>
+        <button class="primary-button compact" data-status="done">Visti</button>
+      </div>
+    </footer>`;
+  const labels = { done: "Completato", planned: "Da completare", "in-progress": "In corso" };
+  dialog.querySelector("small").textContent = ["Scheda condivisa", category, labels[status]].join(" · ");
+  dialog.querySelector("h2").textContent = title;
+  dialog.querySelector("dl").innerHTML = fields.map(([label, value]) =>
+    detailRow({ label, type: "textarea" }, value)).join("");
+  const actions = dialog.querySelector(".share-actions");
+  const choice = dialog.querySelector(".share-choice");
+  const message = dialog.querySelector('[role="status"]');
+  const [close, add] = actions.querySelectorAll("button");
+  actions.append(cardSearchButton(title, category));
+  close.onclick = () => dialog.close();
+  function chooseStatus(open) {
+    actions.hidden = open;
+    choice.hidden = !open;
+    message.textContent = open ? "Aggiungi a…" : "";
+    (open ? choice.querySelector("[data-status]") : add).focus();
+  }
+  add.onclick = () => chooseStatus(true);
+  choice.querySelector("button").onclick = () => chooseStatus(false);
+  choice.querySelectorAll("[data-status]").forEach(button => {
+    button.onclick = async () => {
+      const buttons = choice.querySelectorAll("button");
+      buttons.forEach(control => control.disabled = true);
+      try {
+        const destination = await state.catalog.addSharedCard(card, button.dataset.status);
+        actions.hidden = false;
+        choice.hidden = true;
+        add.disabled = true;
+        add.textContent = "Aggiunto";
+        message.textContent = destination + " · " + button.textContent;
+        close.focus();
+      } catch {
+        buttons.forEach(control => control.disabled = false);
+        message.textContent = "Salvataggio non riuscito. Riprova.";
+      }
+    };
+  });
+  const payload = history.state?.remandioCard;
+  dialog.onclose = () => {
+    if (payload && history.state?.remandioCard === payload) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function shareLink(button, title, payload) {
+  if (!payload) {
+    alert("Impossibile comprimere la scheda. Verifica che il browser sia aggiornato e che i dati non superino 128 KiB.");
+    return;
+  }
+  const url = location.origin + location.pathname + "#r1=" + payload;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url });
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    button.textContent = "Link copiato";
+    setTimeout(() => { button.textContent = "Condividi"; }, 2200);
+  } catch {
+    prompt("Copia il link completo", url);
+  }
 }

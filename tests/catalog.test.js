@@ -187,3 +187,30 @@ test("text import preserves numbered titles and supports explicit integers and l
   assert.deepEqual(parsed.entries.slice(3).map((entry) => entry.rating), [9, 8.7, 8.5, 0]);
   assert.equal(parseMovieListText("Film; 12").errors.length, 1);
 });
+
+test("shared cards match by category name and keep the chosen status even with a rating", async () => {
+  const { catalog, read } = await fixture();
+  const card = ["FILM", "Arrival", "done", [["Valutazione", "9"], ["Note", "abc"], ["Festival", "Venezia"]]];
+  await catalog.addSharedCard(card, "planned");
+  const { categories, items: [item] } = read();
+  assert.equal(item.categoryId, "films");
+  assert.equal(item.status, "planned");
+  assert.equal(item.values.rating, 9);
+  assert.equal(item.values.notes, "abc");
+  const extra = categories.find(c => c.id === "films").fields.find(f => f.label === "Festival");
+  assert.equal(item.values[extra.id], "Venezia");
+});
+
+test("shared cards create Condivisi only on successful save and reuse it", async () => {
+  const { catalog, read, failNext } = await fixture();
+  const card = ["Festival estivi", "A", "planned", [["Note", "test"]]];
+  failNext();
+  await assert.rejects(catalog.addSharedCard(card, "done"));
+  assert.ok(!read().categories.some(c => c.name === "Condivisi"));
+  await catalog.addSharedCard(card, "done");
+  await catalog.addSharedCard(["Concerti live", "B", "done", []], "planned");
+  const { categories, items } = read();
+  const shared = categories.filter(c => c.name === "Condivisi");
+  assert.equal(shared.length, 1);
+  assert.deepEqual(items.filter(i => i.categoryId === shared[0].id).map(i => i.status), ["planned", "done"]);
+});
