@@ -1,3 +1,4 @@
+import { attachPreview } from "./lib/card-preview.js?v=1";
 import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=27";
 import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=20";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
@@ -875,19 +876,23 @@ function itemCard(item, category) {
       <span class="score-pill" style="${scoreBadgeStyle(score)}" aria-label="${score === null ? "Nessun voto" : `Voto ${scoreLabel} su 10`}">${scoreLabel}</span>
     </button>
     <div id="${detailsId}" class="card-details" hidden>
-      <dl class="meta-list">
-        ${metaFields.map((field) => detailRow(field, item.values[field.id])).join("")}
-      </dl>
+      <div class="card-info">
+        <dl class="meta-list">
+          ${metaFields.map((field) => detailRow(field, item.values[field.id])).join("")}
+        </dl>
+      </div>
       <div class="card-actions"></div>
     </div>
   `;
 
   const summary = article.querySelector(".card-summary");
   const details = article.querySelector(".card-details");
+  const preview = attachPreview(details, item.title, category.name);
   summary.addEventListener("click", () => {
     if (Number(article.dataset.swipedUntil || 0) > Date.now()) return;
     const open = details.hidden;
     details.hidden = !open;
+    preview(open);
     summary.setAttribute("aria-expanded", String(open));
   });
   attachSwipeStatus(article, item);
