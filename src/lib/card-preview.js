@@ -1,6 +1,6 @@
 import { textKey, titleSimilarity } from "./schema.js?v=23";
 
-import { language as interfaceLanguage, t } from "./i18n.js?v=5";
+import { language as interfaceLanguage, t } from "./i18n.js?v=6";
 
 const seriesTerms = { it: "serie televisiva", en: "TV series", fr: "série télévisée", de: "Fernsehserie", es: "serie de televisión", pt: "série de televisão" };
 const filmTerms = { it: "Film", en: "Film", fr: "film", de: "Film", es: "película", pt: "filme" };
@@ -91,7 +91,8 @@ async function wikiSearch(url) {
         pauseUntil = until > Date.now() ? until : Date.now() + 60000;
       }
       if (!response.ok) throw new Error(String(response.status));
-      return (await response.json()).query?.pages ?? [];
+      const pages = (await response.json()).query?.pages ?? [];
+      return pages.sort((a, b) => a.index - b.index);
     }).catch(() => {
       searches.delete(url);
       return [];
@@ -101,12 +102,13 @@ async function wikiSearch(url) {
   return promise;
 }
 
-async function* previewResults(title, category, signal, hints, all) {
+async function* previewResults(title, category, signal, hints, all, selected = interfaceLanguage) {
   const kind = textKey(category) === "film" ? "film" :
     ["serietv", "serietelevisiva", "tvseries"].includes(textKey(category)) ? "series" : "other";
   if (kind === "series") title = title.replace(/\s*\((serie televisiva|serie tv|tv series)\)$/i, "");
   if (!textKey(title)) return [];
-  const languages = previewLanguages(kind);
+  const languages = previewLanguages(kind, selected);
+  let index = 0;
   const seen = new Set();
   let entity;
   const queries = languages.map(language => ({ language, query: title }));
@@ -118,7 +120,7 @@ async function* previewResults(title, category, signal, hints, all) {
     const qualifier = kind === "series" ? seriesTerms[language] : kind === "film" ? filmTerms[language] : category;
     const params = new URLSearchParams({
       action: "query", generator: "search", gsrsearch: query + " " + qualifier,
-      gsrlimit: "10", prop: "pageimages|langlinks|description|pageprops", ppprop: "disambiguation|wikibase_item", lllang: language === "en" ? interfaceLanguage : "en", piprop: "thumbnail", pilicense: "any",
+      gsrlimit: "10", prop: "pageimages|langlinks|description|pageprops", ppprop: "disambiguation|wikibase_item", lllang: language === "en" ? selected : "en", piprop: "thumbnail", pilicense: "any",
       pithumbsize: "500", format: "json", formatversion: "2", origin: "*"
     });
     const url = "https://" + language + ".wikipedia.org/w/api.php?" + params;
@@ -146,7 +148,7 @@ async function* previewResults(title, category, signal, hints, all) {
       const url = page.thumbnail?.source;
       if (!trusted(url) || seen.has(url.split("?")[0])) continue;
       seen.add(url.split("?")[0]);
-      yield { url, title: page.title, language, score };
+      yield { url, title: page.title, language, score, index: ++index, locale: selected };
     }
   }
 }
@@ -175,13 +177,27 @@ function preference(key) {
     const choice = JSON.parse(localStorage.getItem(key));
     if (choice?.hidden === true) return noPoster;
     if (trusted(choice?.url)) return choice;
+    if (choice?.index && Object.hasOwn(filmTerms, choice.locale)) {
+      return { index: choice.index, locale: choice.locale };
+    }
   } catch { /* Private browsing can block storage. */ }
 }
 
 async function loadPreview(title, category, signal, hints, selected) {
   const id = preferenceKey(title, category, hints);
-  const preferred = selected === undefined ? preference(id) : selected;
+  let preferred = selected === undefined ? preference(id) : selected;
   if (preferred?.hidden) return noPoster;
+  if (preferred?.index && !preferred.url) {
+    const position = preferred;
+    preferred = undefined;
+    for await (const option of previewResults(title, category, signal, hints, true, position.locale)) {
+      if (option.index === position.index) {
+        preferred = option;
+        break;
+      }
+    }
+    if (!preferred) return;
+  }
   const cache = await globalThis.caches?.open("remandio-previews-v1").catch(() => null);
   const key = new URL("./preview", location.href);
   key.search = new URLSearchParams({ id, choice: preferred?.url || "exact-" + interfaceLanguage });
@@ -298,7 +314,7 @@ async function choosePoster(title, category, hints, current, show) {
     image.referrerPolicy = "no-referrer";
     image.alt = "";
     image.onload = () => {
-      if (option.url !== current?.url && !grid.inert) status.textContent = t("La scelta rimane su questo dispositivo.");
+      if (option.url !== current?.url && !grid.inert) status.textContent = t("La scelta viene inclusa nel link di condivisione.");
     };
     image.onerror = () => button.remove();
     image.src = option.url;
@@ -356,7 +372,8 @@ function bindPosterActions(button, enlarge, choose) {
   };
 }
 
-export function attachPreview(details, title, category, hints = {}) {
+export function attachPreview(details, title, category, hints = {}, shared) {
+  const id = preferenceKey(title, category, hints);
   let request;
   let current;
   let retryAfter = 0;
@@ -395,13 +412,30 @@ export function attachPreview(details, title, category, hints = {}) {
     choosePoster(title, category, hints, current, show);
   };
   bindPosterActions(button, () => current?.blob ? zoom(current, choose) : choose(), choose);
-  return open => {
+  const toggle = open => {
     request?.abort();
     if (!open || current || Date.now() < retryAfter) return;
     request = new AbortController();
     const { signal } = request;
-    loadPreview(title, category, signal, hints)
+    loadPreview(title, category, signal, hints, shared)
       .then(result => show(result, signal))
       .catch(() => show(undefined, signal));
   };
+  toggle.choice = async () => {
+    const saved = preference(id);
+    if (!saved || saved.hidden || saved.index) return saved;
+    // Choices saved before positions were recorded contain only the image URL.
+    const locale = saved.language === "en" ? interfaceLanguage : saved.language;
+    for await (const option of previewResults(title, category, undefined, hints, true, locale)) {
+      if (option.url.split("?")[0] === saved.url.split("?")[0]) return option;
+    }
+  };
+  toggle.saveShared = () => {
+    if (!shared || preference(id)) return;
+    try {
+      const choice = current?.url ? { ...shared, url: current.url, title: current.title, language: current.language } : shared;
+      localStorage.setItem(id, JSON.stringify(choice));
+    } catch { /* The card can still be saved without a local poster preference. */ }
+  };
+  return toggle;
 }

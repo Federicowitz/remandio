@@ -132,7 +132,7 @@ Cerco altre immagini…|Finding more images…|Recherche d’images…|Bilder we
 Usa selezione automatica|Use automatic selection|Sélection automatique|Automatisch auswählen|Selección automática|Seleção automática
 Impossibile salvare la scelta. Riprova.|Unable to save. Try again.|Enregistrement impossible. Réessayez.|Speichern fehlgeschlagen. Erneut versuchen.|No se pudo guardar. Inténtalo otra vez.|Não foi possível salvar. Tente novamente.
 Nessun’altra immagine disponibile.|No other images available.|Aucune autre image disponible.|Keine weiteren Bilder verfügbar.|No hay más imágenes.|Nenhuma outra imagem disponível.
-La scelta rimane su questo dispositivo.|Your choice stays on this device.|Ce choix reste sur cet appareil.|Die Auswahl bleibt auf diesem Gerät.|La elección se guarda en este dispositivo.|A escolha fica neste dispositivo.
+La scelta viene inclusa nel link di condivisione.|Your choice is included in the shared link.|Le lien partagé inclut votre choix.|Deine Auswahl ist im geteilten Link enthalten.|El enlace compartido incluye tu elección.|O link compartilhado inclui a sua escolha.
 Ingrandisci · Tieni premuto per cambiare locandina|Enlarge · Hold to change poster|Agrandir · Appui long pour changer l’affiche|Vergrößern · Zum Ändern gedrückt halten|Ampliar · Mantén pulsado para cambiar el póster|Ampliar · Mantenha pressionado para trocar o pôster
 Alfabetico: Z-A|Alphabetical Z–A|Ordre Z–A|Alphabetisch Z–A|Alfabético Z–A|Ordem Z–A
 Alfabetico: A-Z|Alphabetical A–Z|Ordre A–Z|Alphabetisch A–Z|Alfabético A–Z|Ordem A–Z

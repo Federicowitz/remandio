@@ -1,9 +1,9 @@
-import { initializeLanguage, language, t } from "./lib/i18n.js?v=5";
-import { attachPreview, recentRequests } from "./lib/card-preview.js?v=9";
+import { initializeLanguage, language, t } from "./lib/i18n.js?v=6";
+import { attachPreview, recentRequests } from "./lib/card-preview.js?v=10";
 import { createCatalog, normalizeSortMode } from "./lib/catalog.js?v=30";
 import { averageRating, createCategory, createField, displayValue, makeUniqueId, serializeValue, textKey } from "./lib/schema.js?v=23";
 import { parseMovieListText } from "./lib/import-text.js?v=1";
-import { packCard, unpackCard } from "./lib/card-link.js?v=1";
+import { packCard, unpackCard, withPoster } from "./lib/card-link.js?v=2";
 
 const refs = {
   sideLinks: [...document.querySelectorAll(".side-link[data-view]")],
@@ -969,7 +969,7 @@ function itemCard(item, category) {
     // Prepare on expansion so the share tap retains native user activation.
     prepared = packCard([source, item.title, item.status, fields]).catch(() => null);
   });
-  share.onclick = async () => shareLink(share, item.title, await prepared);
+  share.onclick = async () => shareLink(share, item.title, withPoster(await prepared, await preview.choice()));
   actions.append(edit, share, search);
   return article;
 }
@@ -1847,6 +1847,7 @@ function showSharedCard(card) {
       buttons.forEach(control => control.disabled = true);
       try {
         const id = await state.catalog.addSharedCard(card, button.dataset.status);
+        preview.saveShared();
         dialog.close();
         closeMobileMenu();
         refs.searchInput.value = "";
@@ -1862,7 +1863,7 @@ function showSharedCard(card) {
   const preview = attachPreview(dialog, title, category, {
     year: fields.find(([label]) => textKey(label) === "anno")?.[1],
     director: fields.find(([label]) => textKey(label) === "regia")?.[1]
-  });
+  }, card[4]);
   dialog.onclose = () => {
     preview(false);
     if (payload && history.state?.remandioCard === payload) {
